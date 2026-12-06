@@ -1,7 +1,6 @@
 """OGC WMS/WMTS/WFS, XYZ, and ArcGIS REST service connectors."""
 
-import xml.etree.ElementTree as ET
-
+from qgis.PyQt.QtXml import QDomDocument
 from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
 
 from ..tools.journal import TaskJournal
@@ -11,55 +10,77 @@ from .basemaps import add_xyz_layer
 
 
 def _local_tag(tag: str) -> str:
-    return tag.split("}", 1)[-1] if "}" in tag else tag
+    if "}" in tag:
+        return tag.split("}", 1)[-1]
+    if ":" in tag:
+        return tag.split(":", 1)[-1]
+    return tag
+
+
+def _elem_local_name(elem) -> str:
+    return elem.localName() or _local_tag(elem.tagName())
+
+
+def _iter_elements(root):
+    """Yield root and all descendant QDomElements in document order."""
+    stack = [root]
+    while stack:
+        elem = stack.pop()
+        if elem.isNull():
+            continue
+        yield elem
+        children = []
+        node = elem.firstChildElement()
+        while not node.isNull():
+            children.append(node)
+            node = node.nextSiblingElement()
+        stack.extend(reversed(children))
 
 
 def parse_ows_capabilities(xml_bytes: bytes, service: str) -> list[dict]:
     """Parse WMS or WFS GetCapabilities XML into a list of layer descriptors."""
-    try:
-        root = ET.fromstring(xml_bytes)
-    except ET.ParseError as exc:
-        raise ToolError(f"Invalid {service} GetCapabilities XML: {exc}") from exc
+    doc = QDomDocument()
+    parsed = doc.setContent(xml_bytes, True)
+    ok = parsed[0] if isinstance(parsed, tuple) else bool(parsed)
+    if not ok:
+        err = parsed[1] if isinstance(parsed, tuple) and len(parsed) > 1 else "malformed XML"
+        raise ToolError(f"Invalid {service} GetCapabilities XML: {err}")
+
+    root = doc.documentElement()
+    if root.isNull():
+        raise ToolError(f"Invalid {service} GetCapabilities XML: empty document")
 
     svc = (service or "WMS").strip().upper()
     layers: list[dict] = []
 
     if svc in ("WMS", "WMTS"):
-        for elem in root.iter():
-            if _local_tag(elem.tag) != "Layer":
-                continue
-            name = ""
-            title = ""
-            crs_list: list[str] = []
-            for child in elem:
-                ctag = _local_tag(child.tag)
-                if ctag == "Name" and child.text:
-                    name = child.text.strip()
-                elif ctag == "Title" and child.text:
-                    title = child.text.strip()
-                elif ctag in ("CRS", "SRS") and child.text:
-                    crs_list.append(child.text.strip())
-            if name:
-                layers.append({"name": name, "title": title or name, "crs": crs_list[:5]})
+        target_tag = "Layer"
+        crs_tags = ("CRS", "SRS")
     elif svc == "WFS":
-        for elem in root.iter():
-            if _local_tag(elem.tag) != "FeatureType":
-                continue
-            name = ""
-            title = ""
-            crs_list = []
-            for child in elem:
-                ctag = _local_tag(child.tag)
-                if ctag == "Name" and child.text:
-                    name = child.text.strip()
-                elif ctag == "Title" and child.text:
-                    title = child.text.strip()
-                elif ctag in ("DefaultCRS", "DefaultSRS", "SRS", "OtherCRS") and child.text:
-                    crs_list.append(child.text.strip())
-            if name:
-                layers.append({"name": name, "title": title or name, "crs": crs_list[:5]})
+        target_tag = "FeatureType"
+        crs_tags = ("DefaultCRS", "DefaultSRS", "SRS", "OtherCRS")
     else:
         raise ToolError(f"Unsupported OWS service '{service}'. Use WMS or WFS.")
+
+    for elem in _iter_elements(root):
+        if _elem_local_name(elem) != target_tag:
+            continue
+        name = ""
+        title = ""
+        crs_list: list[str] = []
+        child = elem.firstChildElement()
+        while not child.isNull():
+            ctag = _elem_local_name(child)
+            text = (child.text() or "").strip()
+            if ctag == "Name" and text:
+                name = text
+            elif ctag == "Title" and text:
+                title = text
+            elif ctag in crs_tags and text:
+                crs_list.append(text)
+            child = child.nextSiblingElement()
+        if name:
+            layers.append({"name": name, "title": title or name, "crs": crs_list[:5]})
 
     return layers
 

@@ -1,5 +1,6 @@
 """Menu and toolbar QAction discovery and triggering for third-party plugins."""
 
+import logging
 from typing import Optional
 
 from ..tools.registry import ToolError, ToolRegistry, ToolRisk, ToolSpec
@@ -26,14 +27,14 @@ def _gather_all_actions(iface) -> list[tuple[str, object]]:
         return items
     try:
         items.extend(_collect_menu_actions(iface.pluginMenu(), "Plugins"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Failed collecting plugin menu actions: %s", exc)
     try:
         mw = iface.mainWindow()
         if mw is not None and mw.menuBar() is not None:
             items.extend(_collect_menu_actions(mw.menuBar(), ""))
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Failed collecting main window menu actions: %s", exc)
     return items
 
 

@@ -1,10 +1,11 @@
 """Modern dockable chat panel widget for AIGIS."""
 
 import json
+import logging
 import math
 import os
-import random
 import re
+import secrets
 import tempfile
 import time
 import uuid
@@ -750,8 +751,8 @@ class AigisDock(QgsDockWidget):
             ):
                 try:
                     sig.disconnect(slot)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Signal disconnect failed: %s", exc)
             for attr, slot in (
                 ("usageUpdated", self._on_usage_updated),
                 ("contextCompacted", self._on_context_compacted),
@@ -760,8 +761,8 @@ class AigisDock(QgsDockWidget):
                 if hasattr(self._backend, attr):
                     try:
                         getattr(self._backend, attr).disconnect(slot)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logging.getLogger(__name__).debug("Disconnect failed for %s: %s", attr, exc)
 
         self._backend = backend
         self._connected_info = ""
@@ -1133,7 +1134,7 @@ class AigisDock(QgsDockWidget):
             self.tr("What are we mapping today?"),
             self.tr("Where should we start?"),
         ]
-        title = QLabel(random.choice(greetings), hero)
+        title = QLabel(secrets.choice(greetings), hero)
         title.setObjectName("AigisWelcomeTitle")
         title.setWordWrap(True)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)

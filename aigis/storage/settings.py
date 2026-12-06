@@ -2,8 +2,11 @@
 
 from dataclasses import dataclass
 import json
+import logging
 from typing import Optional
 from qgis.core import QgsSettings
+
+_LOGGER = logging.getLogger(__name__)
 
 ACP_PRESETS = {
     "Antigravity": ("agy", ["acp"]),
@@ -182,8 +185,8 @@ def load_cached_models(cache_key: Optional[str] = None) -> tuple[list[dict], str
                     ]
                     current_id = str(entry.get("current_id") or "")
                     return models, current_id
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOGGER.debug("Failed loading cached models map: %s", exc)
         return [], ""
 
     raw = str(s.value("aigis/cached_models_json", "", type=str) or "")
@@ -195,8 +198,8 @@ def load_cached_models(cache_key: Optional[str] = None) -> tuple[list[dict], str
         if isinstance(parsed, list):
             models = [m for m in parsed if isinstance(m, dict) and m.get("id")]
             return models, current_id
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOGGER.debug("Failed loading legacy cached models: %s", exc)
     return [], current_id
 
 
@@ -221,5 +224,5 @@ def save_cached_models(
             "aigis/cached_models_by_backend_json",
             json.dumps(data, ensure_ascii=False),
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOGGER.debug("Failed saving cached models: %s", exc)

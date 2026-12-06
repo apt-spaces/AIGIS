@@ -1,5 +1,7 @@
 """Raster styling tools (pseudocolor, hillshade, grayscale, multiband)."""
 
+import logging
+
 from qgis.core import (
     QgsColorRampShader,
     QgsHillshadeRenderer,
@@ -16,6 +18,8 @@ from ..tools.core_read import _find_layer
 from ..tools.journal import TaskJournal
 from ..tools.registry import ToolError, ToolRegistry, ToolRisk, ToolSpec
 from .style_utils import restore_style, snapshot_style
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def register_raster_style_tools(
@@ -55,7 +59,7 @@ def register_raster_style_tools(
             try:
                 interp = QgsColorRampShader.Type.Interpolated
             except AttributeError:
-                interp = QgsColorRampShader.Interpolated
+                interp = getattr(QgsColorRampShader, "Interpolated", 0)
 
             fn = QgsColorRampShader(float(min_val), float(max_val), ramp, interp)
             fn.classifyColorRamp(5, band)
@@ -87,8 +91,8 @@ def register_raster_style_tools(
                 ltv = iface.layerTreeView()
                 if ltv is not None:
                     ltv.refreshLayerSymbology(layer.id())
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOGGER.debug("Failed to refresh raster layer symbology: %s", exc)
 
         lid = layer.id()
         journal.record(

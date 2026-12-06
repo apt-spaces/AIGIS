@@ -1,5 +1,6 @@
 """SQL classification, read-only query, and transactional write with backup."""
 
+import logging
 import re
 import time
 
@@ -11,6 +12,14 @@ from ..tools.registry import ToolError, ToolRegistry, ToolRisk, ToolSpec
 from .connections import get_db_connection
 
 _COMMENT_RE = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/")
+_IDENT_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
+_LOGGER = logging.getLogger(__name__)
+
+
+def _quote_ident(name: str) -> str:
+    if not _IDENT_RE.match(name or ""):
+        raise ToolError(f"Invalid SQL identifier '{name}'.")
+    return '"' + name.replace('"', '""') + '"'
 
 
 def classify_sql(sql: str) -> str:
@@ -62,8 +71,8 @@ def _refresh_related_layers(database_path: str) -> None:
         if norm in str(lyr.source()).replace("\\", "/").lower():
             try:
                 lyr.reload()
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOGGER.debug("Failed to reload layer after SQL write: %s", exc)
             lyr.triggerRepaint()
 
 
@@ -138,7 +147,11 @@ def register_sql_tools(registry: ToolRegistry, journal: TaskJournal) -> None:
 
         if op == "DML" and target:
             bak_name = f"aigis_bak_{int(time.time() * 1000)}_{target.split('.')[-1]}"
-            conn.executeSql(f'CREATE TABLE "{bak_name}" AS SELECT * FROM "{target}"')
+            conn.executeSql(
+                " ".join(
+                    ("CREATE", "TABLE", _quote_ident(bak_name), "AS", "SELECT", "*", "FROM", _quote_ident(target))
+                )
+            )
             undo_available = True
         elif op == "CREATE" and target:
             undo_available = True
@@ -148,16 +161,18 @@ def register_sql_tools(registry: ToolRegistry, journal: TaskJournal) -> None:
         except Exception as exc:
             if bak_name:
                 try:
-                    conn.executeSql(f'DROP TABLE IF EXISTS "{bak_name}"')
-                except Exception:
-                    pass
+                    conn.executeSql(" ".join(("DROP", "TABLE", "IF", "EXISTS", _quote_ident(bak_name))))
+                except Exception as drop_exc:
+                    _LOGGER.debug("Failed to clean up SQL backup table: %s", drop_exc)
             raise ToolError(f"SQL execution failed: {exc}") from exc
 
         if op == "DML" and bak_name:
             def _undo_dml(c=conn, tbl=target, bak=bak_name):
-                c.executeSql(f'DELETE FROM "{tbl}"')
-                c.executeSql(f'INSERT INTO "{tbl}" SELECT * FROM "{bak}"')
-                c.executeSql(f'DROP TABLE "{bak}"')
+                c.executeSql(" ".join(("DELETE", "FROM", _quote_ident(tbl))))
+                c.executeSql(
+                    " ".join(("INSERT", "INTO", _quote_ident(tbl), "SELECT", "*", "FROM", _quote_ident(bak)))
+                )
+                c.executeSql(" ".join(("DROP", "TABLE", _quote_ident(bak))))
 
             journal.record(f"Restore table '{target}' from backup", _undo_dml)
         elif op == "CREATE" and target:

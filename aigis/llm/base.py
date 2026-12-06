@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -52,14 +53,22 @@ def default_transport(
     stream: bool = False,
 ):
     """Default stdlib HTTP transport using urllib (respects system proxy)."""
+    scheme = urllib.parse.urlparse(url).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise LlmError(f"Unsupported URL scheme '{scheme}'; only http/https allowed.")
     req = urllib.request.Request(
         url,
         data=body_bytes,
         headers=headers,
         method=method.upper(),
     )
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPHandler(),
+        urllib.request.HTTPSHandler(),
+        urllib.request.ProxyHandler(),
+    )
     try:
-        resp = urllib.request.urlopen(req, timeout=120)
+        resp = opener.open(req, timeout=120)
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="replace")
         raise LlmError(f"HTTP {exc.code}: {err_body or exc.reason}") from exc

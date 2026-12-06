@@ -355,8 +355,16 @@ def register_core_mutate_tools(
         filename = os.path.basename(clean_path) or "downloaded_layer.geojson"
         dest_dir = _aigis_data_dir()
         dest_path = os.path.join(dest_dir, filename)
+        scheme = urllib.parse.urlparse(url).scheme.lower()
+        if scheme not in ("http", "https"):
+            raise ToolError(f"Unsupported URL scheme '{scheme}'; only http/https allowed.")
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPHandler(),
+            urllib.request.HTTPSHandler(),
+            urllib.request.ProxyHandler(),
+        )
         try:
-            with urllib.request.urlopen(url, timeout=60) as resp:
+            with opener.open(url, timeout=60) as resp:
                 data = resp.read()
         except Exception as exc:
             raise ToolError(f"Failed to download URL '{url}': {exc}") from exc

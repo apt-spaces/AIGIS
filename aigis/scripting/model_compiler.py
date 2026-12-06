@@ -1,5 +1,6 @@
 """Compile Processing workflow history into a reusable QGIS .model3 file."""
 
+import logging
 import os
 import re
 
@@ -29,8 +30,8 @@ def _refresh_model_provider() -> None:
     if prov is not None:
         try:
             prov.refreshAlgorithms()
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Failed refreshing model provider algorithms: %s", exc)
 
 
 def register_model_compiler_tools(

@@ -2,6 +2,7 @@
 
 from collections import Counter
 import json
+import logging
 import math
 import os
 import re
@@ -126,8 +127,8 @@ class ProcessingIndex:
                 reg.providerAdded.connect(self._mark_dirty)
                 reg.providerRemoved.connect(self._mark_dirty)
                 self._signals_connected = True
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Failed connecting Processing registry signals: %s", exc)
 
         docs = []
         for alg in reg.algorithms():

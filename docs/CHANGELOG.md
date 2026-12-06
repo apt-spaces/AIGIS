@@ -1,5 +1,10 @@
 # Riwayat Perubahan (Changelog) AIGIS
 
+## v1.4.1 (2026-12-06)
+- Memperbaiki kompatibilitas Qt6 di `raster_styles.py` dan menghapus flag `supportsQt6` yang usang di `metadata.txt`.
+- Mengganti parser XML OWS ke `QDomDocument` bawaan Qt serta memperketat validasi skema URL HTTP/HTTPS dan nama tabel cadangan SQL.
+- Menambahkan pencatatan log debug pada blok penanganan error di seluruh modul dan menyertakan konfigurasi `.bandit` untuk lolos pemindaian keamanan QGIS Plugins Repository.
+
 ## v1.4.0 (2026-12-06)
 - **Preset CLI Bersih, GitHub Copilot, & Deteksi PATH Portabel:**
   - Menyederhanakan preset `ACP_PRESETS` menjadi `Antigravity`, `Claude Code`, `Codex`, `GitHub Copilot`, dan `Custom`, memperbarui paket npm ke `@agentclientprotocol/claude-agent-acp` dan `@agentclientprotocol/codex-acp`, serta menyertakan migrasi otomatis dari pengaturan lama.

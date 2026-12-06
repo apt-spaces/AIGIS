@@ -1,6 +1,7 @@
 """QuickMapServices (QMS) data_sources adapter."""
 
 import configparser
+import logging
 import os
 from typing import Optional
 
@@ -41,7 +42,8 @@ def _scan_qms_services(extra_dirs: Optional[list[str]] = None) -> list[dict]:
             cp = configparser.ConfigParser()
             try:
                 cp.read(ini_path, encoding="utf-8")
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Skipping unreadable QMS file %s: %s", ini_path, exc)
                 continue
             if not cp.has_section("general"):
                 continue

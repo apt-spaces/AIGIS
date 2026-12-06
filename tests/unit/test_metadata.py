@@ -36,8 +36,11 @@ class TestMetadata(unittest.TestCase):
                 self.general[key].strip(), f"Empty value for key: {key}"
             )
 
-    def test_supports_qt6_enabled(self):
-        self.assertEqual(self.general.get("supportsQt6"), "True")
+    def test_qgis4_compatibility_version(self):
+        self.assertTrue(
+            self.general.get("qgisMaximumVersion", "").startswith("4.")
+        )
+        self.assertNotIn("supportsQt6", self.general)
 
     def test_icon_exists(self):
         icon_rel = self.general.get("icon", "")

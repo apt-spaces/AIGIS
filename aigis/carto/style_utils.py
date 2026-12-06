@@ -1,5 +1,7 @@
 """Style snapshot and restore helpers for cartography Undo."""
 
+import logging
+
 from qgis.PyQt.QtXml import QDomDocument
 from qgis.core import QgsProject
 
@@ -26,5 +28,5 @@ def restore_style(layer_id: str, qml_xml: str, iface=None) -> None:
             ltv = iface.layerTreeView()
             if ltv is not None:
                 ltv.refreshLayerSymbology(layer_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Failed to refresh restored layer symbology: %s", exc)

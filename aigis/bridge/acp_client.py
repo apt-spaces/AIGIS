@@ -1,6 +1,7 @@
 """ACP (Agent Client Protocol) stdio client via QProcess."""
 
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -55,8 +56,8 @@ def _read_windows_registry_paths() -> list[str]:
                                 entries.append(expanded)
             except OSError:
                 continue
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Failed reading Windows Registry PATH: %s", exc)
     return entries
 
 

@@ -1,5 +1,6 @@
 """Core plugin lifecycle management for AIGIS."""
 
+import logging
 import os
 from qgis.PyQt.QtCore import QCoreApplication, Qt
 from qgis.PyQt.QtGui import QIcon
@@ -165,8 +166,8 @@ class AigisPlugin:
         self.iface.addPluginToMenu(self.tr("&AIGIS"), self.action)
         try:
             self.iface.registerMainWindowAction(self.action, "Ctrl+Alt+G")
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Shortcut registration skipped: %s", exc)
 
         self.dock = AigisDock(self.iface.mainWindow())
         self.dock.attach_backend(
@@ -212,8 +213,8 @@ class AigisPlugin:
         if self.action is not None:
             try:
                 self.iface.unregisterMainWindowAction(self.action)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Shortcut unregister skipped: %s", exc)
             self.iface.removePluginMenu(self.tr("&AIGIS"), self.action)
             self.iface.removeToolBarIcon(self.action)
             self.action = None

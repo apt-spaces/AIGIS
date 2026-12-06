@@ -37,12 +37,21 @@ def fetch(
     if headers:
         req_headers.update(headers)
 
+    scheme = urllib.parse.urlparse(target_url).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ToolError(f"Unsupported URL scheme '{scheme}'; only http/https allowed.")
+
     method = "POST" if data is not None else "GET"
     req = urllib.request.Request(
         target_url, data=data, headers=req_headers, method=method
     )
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPHandler(),
+        urllib.request.HTTPSHandler(),
+        urllib.request.ProxyHandler(),
+    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             return resp.read()
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="replace")[:500]

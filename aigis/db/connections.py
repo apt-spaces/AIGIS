@@ -1,5 +1,6 @@
 """Database connection discovery for PostGIS, GeoPackage, and SpatiaLite."""
 
+import logging
 import os
 import re
 from typing import Optional
@@ -61,7 +62,8 @@ def register_connection_tools(registry: ToolRegistry) -> None:
                 continue
             try:
                 conns = md.connections()
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Failed reading DB connections for %s: %s", prov, exc)
                 continue
             for name, conn in conns.items():
                 items.append(

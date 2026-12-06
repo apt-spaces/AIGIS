@@ -1,5 +1,6 @@
 """Modern light and dark theme palette helpers matching QGIS or user override."""
 
+import logging
 from typing import Optional
 
 from qgis.PyQt.QtGui import QPalette
@@ -27,8 +28,8 @@ def is_dark(widget=None, theme_override: Optional[str] = None) -> bool:
         if app is not None:
             color = app.palette().color(QPalette.ColorRole.Window)
             return color.lightness() < 128
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Failed reading application palette lightness: %s", exc)
 
     if widget is None:
         return False

@@ -1,5 +1,7 @@
 """Third-party QGIS plugin discovery and recommendation."""
 
+import logging
+
 from qgis.core import QgsApplication
 
 from ..tools.registry import ToolRegistry, ToolRisk, ToolSpec
@@ -60,8 +62,8 @@ def register_detector_tools(registry: ToolRegistry) -> None:
                     version = qutils.pluginMetadata(mod_name, "version") or ""
                     desc = qutils.pluginMetadata(mod_name, "description") or ""
                     category = qutils.pluginMetadata(mod_name, "category") or ""
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Failed reading metadata for plugin %s: %s", mod_name, exc)
             has_proc = (
                 mod_name.lower() in prov_ids_lower
                 or meta_name.lower() in prov_names_lower

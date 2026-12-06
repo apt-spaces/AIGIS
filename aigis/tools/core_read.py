@@ -1,5 +1,7 @@
 """Core read-only QGIS project inspection tools."""
 
+import logging
+
 from qgis.PyQt.QtCore import QByteArray, QDate, QDateTime, QTime, Qt
 from qgis.core import (
     QgsExpression,
@@ -21,8 +23,8 @@ def _to_jsonable(value):
         try:
             if value.isNull():
                 return None
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("isNull() check failed: %s", exc)
     if isinstance(value, (QDateTime, QDate, QTime)):
         return value.toString(Qt.DateFormat.ISODate)
     if isinstance(value, QByteArray):

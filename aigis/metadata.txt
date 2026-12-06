@@ -2,10 +2,9 @@
 name=AIGIS
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
-supportsQt6=True
 description=AI assistant inside QGIS for layers, Processing, SQL, cartography, and PyQGIS.
 about=AIGIS adds a chat sidebar inside QGIS that inspects projects, runs Processing algorithms, fetches basemaps and open data, queries GeoPackage/PostGIS, builds Print Layouts, and runs guarded PyQGIS scripts with 1-click Undo. Works with local Agent CLIs (Antigravity, Claude Code, Codex, GitHub Copilot), cloud API keys, or offline Ollama/LM Studio models.
-version=1.4.0
+version=1.4.1
 author=APT.Spaces
 email=faishalaptana.az@gmail.com
 homepage=https://github.com/apt-spaces/AIGIS
@@ -17,6 +16,7 @@ category=Plugins
 icon=icons/aigis.svg
 tags=ai,agent,llm,assistant,copilot,gis,cartography,processing,sql,mcp,automation
 changelog=
+  1.4.1 - Improved Qt6 compatibility, switched OWS XML parsing to Qt QDomDocument, hardened URL scheme checks and SQL backup queries, and resolved static security scan findings.
   1.4.0 - Simplified CLI presets (Antigravity, Claude Code, Codex, GitHub Copilot, Custom) with portable PATH detection, 4-tab Settings with inline help, clipboard image paste and file attachments in chat, quick permission pills, and grouped collapsible tool steps.
   1.3.3 - Official AIGIS logo and 21 custom SVG UI icons.
   1.3.0 - Multi-line composer, model/effort selector, and 13 UI languages.

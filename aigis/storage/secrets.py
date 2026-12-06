@@ -1,8 +1,11 @@
 """Encrypted API key storage via QgsAuthManager with DPAPI and env var fallback."""
 
 import base64
+import logging
 import os
 from qgis.core import QgsApplication, QgsSettings
+
+_LOGGER = logging.getLogger(__name__)
 
 ENV_VAR_MAP = {
     "gemini": "GEMINI_API_KEY",
@@ -108,8 +111,8 @@ def get_api_key(provider: str) -> str:
             val = auth_mgr.authSetting(f"aigis/apikey/{key_name}", "", True)
             if val and str(val).strip():
                 return str(val).strip()
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOGGER.debug("QgsAuthManager read failed for %s: %s", key_name, exc)
 
     s = QgsSettings()
     if os.name == "nt":
@@ -119,8 +122,8 @@ def get_api_key(provider: str) -> str:
                 plain = _dpapi_unprotect(dpapi_val).strip()
                 if plain:
                     return plain
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOGGER.debug("DPAPI decrypt failed for %s: %s", key_name, exc)
     else:
         local_val = str(s.value(f"aigis/apikey_local/{key_name}", "", type=str) or "").strip()
         if local_val:
@@ -128,8 +131,8 @@ def get_api_key(provider: str) -> str:
                 plain = base64.b64decode(local_val.encode("ascii")).decode("utf-8").strip()
                 if plain:
                     return plain
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOGGER.debug("Local key decode failed for %s: %s", key_name, exc)
 
     env_name = ENV_VAR_MAP.get(key_name, "")
     if env_name:
@@ -152,8 +155,8 @@ def set_api_key(provider: str, api_key: str) -> bool:
         if auth_mgr is not None:
             try:
                 auth_mgr.removeAuthSetting(f"aigis/apikey/{key_name}")
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOGGER.debug("QgsAuthManager remove failed for %s: %s", key_name, exc)
         return True
 
     auth_mgr = _auth_mgr_ready()
@@ -163,8 +166,8 @@ def set_api_key(provider: str, api_key: str) -> bool:
                 s.remove(f"aigis/apikey_dpapi/{key_name}")
                 s.remove(f"aigis/apikey_local/{key_name}")
                 return True
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOGGER.debug("QgsAuthManager store failed for %s: %s", key_name, exc)
 
     if os.name == "nt":
         try:
@@ -194,5 +197,5 @@ def clear_all_api_keys() -> None:
         for provider in ENV_VAR_MAP:
             try:
                 auth_mgr.removeAuthSetting(f"aigis/apikey/{provider}")
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOGGER.debug("QgsAuthManager clear failed for %s: %s", provider, exc)

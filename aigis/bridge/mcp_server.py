@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -92,16 +93,16 @@ class McpServer(QObject):
             with open(conn_path, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, indent=2)
             self._conn_file_path = conn_path
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Failed to write MCP connection file: %s", exc)
 
     def stop(self) -> None:
         """Stop the TCP server and close any open client sockets."""
         for sock in list(self._buffers.keys()):
             try:
                 sock.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Failed to close client socket: %s", exc)
         self._buffers.clear()
         if self._server.isListening():
             self._server.close()

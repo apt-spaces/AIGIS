@@ -1,5 +1,7 @@
 """Vector symbology tools (single, categorized, graduated, rule-based, opacity)."""
 
+import logging
+
 from qgis.PyQt.QtGui import QColor
 from qgis.core import (
     QgsCategorizedSymbolRenderer,
@@ -50,8 +52,8 @@ def _apply_and_record(
             ltv = iface.layerTreeView()
             if ltv is not None:
                 ltv.refreshLayerSymbology(layer.id())
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Failed to refresh vector layer symbology: %s", exc)
     lid = layer.id()
     journal.record(
         description,

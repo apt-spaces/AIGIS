@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import logging
 import traceback
 
 import qgis.core as qgis_core
@@ -13,6 +14,7 @@ from ..tools.registry import ToolError, ToolRegistry, ToolRisk, ToolSpec
 from .ast_guard import check_code
 
 MAX_OUTPUT_CHARS = 20000
+_LOGGER = logging.getLogger(__name__)
 
 
 def register_script_executor_tools(
@@ -47,8 +49,8 @@ def register_script_executor_tools(
             import processing  # noqa: F401
 
             namespace["processing"] = processing
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOGGER.debug("Processing module unavailable in script namespace: %s", exc)
 
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
@@ -56,7 +58,7 @@ def register_script_executor_tools(
         try:
             compiled = compile(code, "<aigis_pyqgis>", "exec")
             with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
-                exec(compiled, namespace)
+                exec(compiled, namespace)  # nosec B102 - AST-guarded by ast_guard.check_code and gated behind user confirmation (ToolRisk.CODE)
         except Exception:
             return {
                 "ok": False,

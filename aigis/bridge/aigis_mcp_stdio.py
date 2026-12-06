@@ -6,6 +6,7 @@ HTTP POST to the in-process QGIS MCP server, and writes responses to stdout.
 
 import glob
 import json
+import logging
 import os
 import sys
 import urllib.error
@@ -42,7 +43,8 @@ def _load_connection_fallback() -> tuple[str, str]:
             token = str(data.get("token", "")).strip()
             if url:
                 return url, token
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Skipping unreadable MCP connection file %s: %s", path, exc)
             continue
     return "", ""
 
