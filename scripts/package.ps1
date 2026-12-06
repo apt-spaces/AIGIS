@@ -50,8 +50,24 @@ try {
     Get-ChildItem -Path $stagingPlugin -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
     Get-ChildItem -Path $stagingPlugin -Recurse -File -Filter '*.pyc' | Remove-Item -Force
 
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($stagingRoot, $zipPath)
+    $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $rootPrefix = $stagingRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+        Get-ChildItem -Path $stagingPlugin -Recurse -File | ForEach-Object {
+            $relPath = $_.FullName.Substring($rootPrefix.Length).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip,
+                $_.FullName,
+                $relPath,
+                [System.IO.Compression.CompressionLevel]::Optimal
+            ) | Out-Null
+        }
+    }
+    finally {
+        $zip.Dispose()
+    }
     Write-Output "Packaged: $zipPath"
 }
 finally {
