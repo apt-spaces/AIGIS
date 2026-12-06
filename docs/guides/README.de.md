@@ -9,4 +9,4 @@ Lade dist/aigis-1.4.0.zip herunter, öffne QGIS → *Erweiterungen → Aus ZIP i
 Klicke auf das AIGIS-Symbol. Wähle unten ein Modell oder öffne **⚙ Settings** für **Local Agent CLI**, eigenen API-Key oder lokales **Ollama** (http://localhost:11434/v1).
 
 ---
-[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/aptana) · **License:** GPL-3.0
+[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/apt-spaces) · **License:** GPL-3.0

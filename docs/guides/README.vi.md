@@ -9,4 +9,4 @@ Tải dist/aigis-1.4.0.zip, mở QGIS → *Plugins → Manage and Install Plugin
 Nhấn biểu tượng AIGIS trên thanh công cụ. Chọn mô hình ở góc dưới hoặc mở **⚙ Settings** để cấu hình **Local Agent CLI**, API key hoặc **Ollama** ngoại tuyến (http://localhost:11434/v1).
 
 ---
-[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/aptana) · **License:** GPL-3.0
+[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/apt-spaces) · **License:** GPL-3.0

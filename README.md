@@ -6,7 +6,7 @@
 
 **AIGIS** is an AI assistant plugin built for **QGIS 3.40–3.44+** (Qt5 and Qt6 ready). It adds a chat sidebar inside QGIS so you can inspect projects, run Processing algorithms, load basemaps, download OpenStreetMap features, query GeoPackage or PostGIS databases, build Print Layouts, and run guarded PyQGIS scripts — with **1-click Undo** and no subscription fees.
 
-**Author:** [APT.Spaces](https://github.com/aptana) • **License:** [GPL-3.0](LICENSE)
+**Author:** [APT.Spaces](https://github.com/apt-spaces) • **License:** [GPL-3.0](LICENSE)
 
 ---
 
@@ -49,7 +49,7 @@ Read the quick-start & installation guide in your preferred language:
 
 ### Option 2: Link Directly for Development (Windows)
 ```powershell
-git clone https://github.com/aptana/AIGIS.git
+git clone https://github.com/apt-spaces/AIGIS.git
 cd AIGIS
 powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1
 ```

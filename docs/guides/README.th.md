@@ -9,4 +9,4 @@ AIGIS คือปลั๊กอินผู้ช่วย AI สำหรั�
 คลิกไอคอน AIGIS บนแถบเครื่องมือ เลือกโมเดลด้านล่าง หรือเปิด **⚙ Settings** เพื่อตั้งค่า **Local Agent CLI**, API key หรือ **Ollama** แบบออฟไลน์ (http://localhost:11434/v1)
 
 ---
-[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/aptana) · **License:** GPL-3.0
+[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/apt-spaces) · **License:** GPL-3.0

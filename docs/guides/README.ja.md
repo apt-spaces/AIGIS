@@ -9,4 +9,4 @@ dist/aigis-1.4.0.zip をダウンロードし、QGIS → *プラグイン → �
 ツールバーの AIGIS アイコンをクリックします。下部でモデルを選ぶか、**⚙ Settings** から **Local Agent CLI**、API キー、またはオフライン **Ollama** (http://localhost:11434/v1) を設定できます。
 
 ---
-[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/aptana) · **License:** GPL-3.0
+[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/apt-spaces) · **License:** GPL-3.0

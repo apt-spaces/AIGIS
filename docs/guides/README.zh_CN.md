@@ -9,4 +9,4 @@ AIGIS 是面向 QGIS 的 AI 助手插件，支持图层检查、Processing 工�
 点击工具栏中的 AIGIS 图标。在左下角选择模型，或打开 **⚙ Settings** 配置本地 CLI、API 密钥或离线 **Ollama** (http://localhost:11434/v1)。
 
 ---
-[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/aptana) · **License:** GPL-3.0
+[← Back to main README](../../README.md) · **Author:** [APT.Spaces](https://github.com/apt-spaces) · **License:** GPL-3.0
