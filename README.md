@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="aigis/icons/aigis-128.png" width="72" alt="AIGIS Logo">
+  <img src="aigis/icons/aigis-128.png" width="100" alt="AIGIS Logo">
 </p>
 
 # AIGIS
