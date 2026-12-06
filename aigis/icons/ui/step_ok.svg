@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>step_ok</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <circle id="step_ok_ring" cx="12" cy="12" r="9" fill="none" stroke="#12192c" stroke-width="2" stroke-miterlimit="10"/>
+    <polyline id="step_ok_check" points="8.5,12.2 11,14.8 15.8,9.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

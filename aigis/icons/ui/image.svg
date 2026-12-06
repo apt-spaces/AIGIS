@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>image</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="8.5" cy="9.5" r="1.5" fill="#12192c"/>
+    <polyline points="4.5 17 9.5 12 13.5 16 16.5 13 19.5 16.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

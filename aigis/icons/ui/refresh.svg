@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>refresh</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="refresh_arc" d="M19.5 10 C18.741 6.317 15.519 3.66 11.759 3.615 C7.999 3.571 4.715 6.152 3.87 9.816 C3.024 13.48 4.845 17.239 8.244 18.847 C11.643 20.455 15.704 19.478 18 16.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline id="refresh_head" points="20,5.5 20,10.5 15,10.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

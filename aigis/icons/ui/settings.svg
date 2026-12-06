@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>settings</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <polygon id="settings_hex" points="12,3.2 19.621,7.6 19.621,16.4 12,20.8 4.379,16.4 4.379,7.6" fill="none" stroke="#12192c" stroke-width="2" stroke-linejoin="round"/>
+    <circle id="settings_core" cx="12" cy="12" r="2.8" fill="none" stroke="#12192c" stroke-width="2" stroke-miterlimit="10"/></g>
+</svg>

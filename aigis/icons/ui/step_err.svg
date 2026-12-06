@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>step_err</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <circle id="step_err_ring" cx="12" cy="12" r="9" fill="none" stroke="#12192c" stroke-width="2" stroke-miterlimit="10"/>
+    <line id="step_err_a" x1="9.5" y1="9.5" x2="14.5" y2="14.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <line id="step_err_b" x1="14.5" y1="9.5" x2="9.5" y2="14.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

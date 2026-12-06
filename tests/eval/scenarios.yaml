@@ -1,0 +1,234 @@
+# AIGIS Evaluation Suite (M1-M9)
+- id: m1_project_context
+  milestone: M1
+  prompt: "Layer apa saja di proyek ini dan apa CRS-nya?"
+  setup: vector_line
+  expected_tools: [get_project_context]
+  fake_calls:
+    - {name: get_project_context, args: {}}
+
+- id: m1_canvas_extent
+  milestone: M1
+  prompt: "Berapa extent kanvas peta saat ini?"
+  setup: vector_line
+  expected_tools: [get_canvas_extent]
+  fake_calls:
+    - {name: get_canvas_extent, args: {}}
+
+- id: m1_layer_schema
+  milestone: M1
+  prompt: "Sebutkan semua kolom atribut pada layer sungai_eval"
+  setup: vector_line
+  expected_tools: [get_layer_schema]
+  fake_calls:
+    - {name: get_layer_schema, args: {layer: sungai_eval}}
+
+- id: m1_layer_features
+  milestone: M1
+  prompt: "Tampilkan 5 fitur pertama dari layer sungai_eval"
+  setup: vector_line
+  expected_tools: [get_layer_features]
+  fake_calls:
+    - {name: get_layer_features, args: {layer: sungai_eval, limit: 5}}
+
+- id: m2_create_scratch
+  milestone: M2
+  prompt: "Buatkan temporary layer LineString UTM Zone 50N"
+  setup: empty
+  expected_tools: [create_scratch_layer]
+  fake_calls:
+    - {name: create_scratch_layer, args: {name: temp_line, geometry_type: LineString, crs: "EPSG:32650"}}
+
+- id: m2_rename_layer
+  milestone: M2
+  prompt: "Ubah nama layer sungai_eval menjadi sungai_utama"
+  setup: vector_line
+  expected_tools: [rename_layer]
+  fake_calls:
+    - {name: rename_layer, args: {layer: sungai_eval, new_name: sungai_utama}}
+
+- id: m2_visibility
+  milestone: M2
+  prompt: "Sembunyikan layer sungai_eval"
+  setup: vector_line
+  expected_tools: [set_layer_visibility]
+  fake_calls:
+    - {name: set_layer_visibility, args: {layer: sungai_eval, visible: false}}
+
+- id: m2_project_crs
+  milestone: M2
+  prompt: "Ubah CRS proyek menjadi EPSG:32650"
+  setup: empty
+  expected_tools: [set_project_crs]
+  fake_calls:
+    - {name: set_project_crs, args: {crs: "EPSG:32650"}}
+
+- id: m2_select_features
+  milestone: M2
+  prompt: "Pilih fitur pada desa_eval dengan kepadatan > 500"
+  setup: vector_poly
+  expected_tools: [select_features]
+  fake_calls:
+    - {name: select_features, args: {layer: desa_eval, expression: "kepadatan > 500"}}
+
+- id: m2_add_field
+  milestone: M2
+  prompt: "Tambahkan kolom catatan bertipe string ke desa_eval"
+  setup: vector_poly
+  expected_tools: [add_field]
+  fake_calls:
+    - {name: add_field, args: {layer: desa_eval, field_name: catatan, field_type: string}}
+
+- id: m2_calculate_field
+  milestone: M2
+  prompt: "Hitung luas ($area) ke field luas_m2 pada desa_eval"
+  setup: vector_poly
+  expected_tools: [calculate_field]
+  fake_calls:
+    - {name: calculate_field, args: {layer: desa_eval, field_name: luas_m2, expression: "$area"}}
+
+- id: m2_remove_layer
+  milestone: M2
+  prompt: "Hapus layer sungai_eval dari proyek"
+  setup: vector_line
+  expected_tools: [remove_layer]
+  fake_calls:
+    - {name: remove_layer, args: {layer: sungai_eval}}
+
+- id: m3_search_alg
+  milestone: M3
+  prompt: "Cari algoritma untuk memotong poligon"
+  setup: empty
+  expected_tools: [search_algorithms]
+  fake_calls:
+    - {name: search_algorithms, args: {query: "potong poligon"}}
+
+- id: m3_describe_alg
+  milestone: M3
+  prompt: "Lihat parameter algoritma native:buffer"
+  setup: empty
+  expected_tools: [describe_algorithm]
+  fake_calls:
+    - {name: describe_algorithm, args: {algorithm_id: "native:buffer"}}
+
+- id: m3_buffer_clip
+  milestone: M3
+  prompt: "Buat buffer 500 m dari sungai_eval lalu clip dengan desa_eval"
+  setup: vector_both
+  expected_tools: [run_algorithm]
+  fake_calls:
+    - {name: run_algorithm, args: {algorithm_id: "native:buffer", parameters: {INPUT: sungai_eval, DISTANCE: 500}, output_name: buf_eval}}
+    - {name: run_algorithm, args: {algorithm_id: "native:clip", parameters: {INPUT: buf_eval, OVERLAY: desa_eval}, output_name: clip_eval}}
+
+- id: m5_list_basemaps
+  milestone: M5
+  prompt: "Daftar basemap apa saja yang tersedia?"
+  setup: empty
+  expected_tools: [list_basemaps]
+  fake_calls:
+    - {name: list_basemaps, args: {}}
+
+- id: m5_add_basemap
+  milestone: M5
+  prompt: "Tambahkan basemap OpenStreetMap Standard"
+  setup: empty
+  expected_tools: [add_basemap]
+  fake_calls:
+    - {name: add_basemap, args: {name: osm_standard}}
+
+- id: m6_list_db_connections
+  milestone: M6
+  prompt: "Daftar koneksi database yang tersimpan di QGIS"
+  setup: empty
+  expected_tools: [list_db_connections]
+  fake_calls:
+    - {name: list_db_connections, args: {}}
+
+- id: m6_virtual_layer
+  milestone: M6
+  prompt: "Buat virtual layer berisi desa dengan kepadatan > 500"
+  setup: vector_poly
+  expected_tools: [virtual_layer_query]
+  fake_calls:
+    - {name: virtual_layer_query, args: {sql: "SELECT * FROM desa_eval WHERE kepadatan > 500", layer_name: v_padat}}
+
+- id: m6_join_attributes
+  milestone: M6
+  prompt: "Join tabel tabel_eval ke desa_eval"
+  setup: vector_poly_and_table
+  expected_tools: [join_attributes]
+  fake_calls:
+    - {name: join_attributes, args: {target_layer: desa_eval, join_layer: tabel_eval, target_field: nama, join_field: nama}}
+
+- id: m7_graduated_style
+  milestone: M7
+  prompt: "Beri simbologi graduated jenks 5 kelas pada kepadatan desa_eval"
+  setup: vector_poly
+  expected_tools: [set_graduated_style]
+  fake_calls:
+    - {name: set_graduated_style, args: {layer: desa_eval, field_or_expression: kepadatan, classes: 5, method: jenks}}
+
+- id: m7_categorized_style
+  milestone: M7
+  prompt: "Beri simbologi categorized berdasarkan nama pada desa_eval"
+  setup: vector_poly
+  expected_tools: [set_categorized_style]
+  fake_calls:
+    - {name: set_categorized_style, args: {layer: desa_eval, field: nama}}
+
+- id: m7_labels
+  milestone: M7
+  prompt: "Tampilkan label nama pada desa_eval dengan halo putih"
+  setup: vector_poly
+  expected_tools: [set_labels]
+  fake_calls:
+    - {name: set_labels, args: {layer: desa_eval, field_or_expression: nama, buffer: true}}
+
+- id: m7_print_layout
+  milestone: M7
+  prompt: "Buat Print Layout A3 landscape berjudul Peta Kepadatan"
+  setup: vector_poly
+  expected_tools: [create_print_layout]
+  fake_calls:
+    - {name: create_print_layout, args: {name: Layout_Eval, title: "Peta Kepadatan", paper: A3, orientation: landscape, extent: desa_eval}}
+
+- id: m7_map_preview
+  milestone: M7
+  prompt: "Render preview peta ke PNG"
+  setup: vector_poly
+  expected_tools: [render_map_preview]
+  fake_calls:
+    - {name: render_map_preview, args: {width: 400, height: 300, extent: desa_eval}}
+
+- id: m8_pyqgis_script
+  milestone: M8
+  prompt: "Buat memory layer titik menggunakan skrip PyQGIS"
+  setup: empty
+  expected_tools: [run_pyqgis_script]
+  fake_calls:
+    - {name: run_pyqgis_script, args: {code: "l = QgsVectorLayer('Point?crs=EPSG:4326', 'eval_pt', 'memory')\nQgsProject.instance().addMapLayer(l)\nresult = l.name()\n"}}
+
+- id: m8_export_model
+  milestone: M8
+  prompt: "Kompilasi langkah buffer+clip menjadi Processing Model"
+  setup: vector_both
+  expected_tools: [run_algorithm, export_processing_model]
+  fake_calls:
+    - {name: run_algorithm, args: {algorithm_id: "native:buffer", parameters: {INPUT: sungai_eval, DISTANCE: 100}, output_name: buf_m8}}
+    - {name: export_processing_model, args: {name: Model_Eval_Test}}
+
+- id: m9_list_plugins
+  milestone: M9
+  prompt: "Plugin pihak ketiga apa saja yang terpasang?"
+  setup: empty
+  expected_tools: [list_plugins]
+  fake_calls:
+    - {name: list_plugins, args: {}}
+
+- id: m9_suggest_plugin
+  milestone: M9
+  prompt: "Plugin apa yang cocok untuk analisis isochrone routing?"
+  setup: empty
+  expected_tools: [suggest_plugin]
+  fake_calls:
+    - {name: suggest_plugin, args: {need: "isochrone routing"}}

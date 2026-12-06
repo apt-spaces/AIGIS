@@ -1,0 +1,877 @@
+"""ACP (Agent Client Protocol) stdio client via QProcess."""
+
+import json
+import os
+import shlex
+import shutil
+from typing import Optional
+
+from qgis.PyQt.QtCore import QObject, QProcess, QProcessEnvironment, pyqtSignal
+
+from ..agent.prompts import build_system_prompt
+from ..storage.settings import (
+    ACP_PRESETS,
+    AigisConfig,
+    load_config,
+    normalize_acp_args,
+    normalize_acp_preset,
+)
+from ..tools.registry import ToolRegistry
+from ..utils.log import log
+
+READ_ONLY_AIGIS_TOOLS = frozenset(
+    {
+        "get_project_context",
+        "get_canvas_extent",
+        "get_layer_schema",
+        "get_layer_features",
+    }
+)
+
+
+def _read_windows_registry_paths() -> list[str]:
+    """Read Machine and User PATH entries from the Windows Registry portably."""
+    if os.name != "nt":
+        return []
+    entries: list[str] = []
+    try:
+        import winreg
+
+        targets = (
+            (winreg.HKEY_CURRENT_USER, r"Environment"),
+            (
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            ),
+        )
+        for root, subkey in targets:
+            try:
+                with winreg.OpenKey(root, subkey) as key:
+                    val, _ = winreg.QueryValueEx(key, "Path")
+                    if isinstance(val, str) and val.strip():
+                        for part in val.split(os.pathsep):
+                            expanded = os.path.expandvars(part.strip().strip('"'))
+                            if expanded:
+                                entries.append(expanded)
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return entries
+
+
+def _candidate_cli_dirs() -> list[str]:
+    """Return cross-platform standard CLI/Node/Copilot installation directories."""
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        appdata = os.environ.get("APPDATA", os.path.join(home, "AppData", "Roaming"))
+        local = os.environ.get("LOCALAPPDATA", os.path.join(home, "AppData", "Local"))
+        nvm_sym = os.environ.get("NVM_SYMLINK", "")
+        raw_dirs = _read_windows_registry_paths() + [
+            os.path.join(pf, "nodejs"),
+            os.path.join(pf86, "nodejs"),
+            os.path.join(local, "Programs", "nodejs"),
+            nvm_sym,
+            os.path.join(appdata, "npm"),
+            os.path.join(local, "agy", "bin"),
+            os.path.join(local, "Programs", "Antigravity", "bin"),
+            os.path.join(local, "Programs", "Microsoft VS Code", "bin", "copilot-shim"),
+            os.path.join(local, "Programs", "Microsoft VS Code", "bin"),
+            os.path.join(local, "GitHubCopilotCLI"),
+            os.path.join(local, "GitHubCLI"),
+            os.path.join(pf, "GitHub CLI"),
+            os.path.join(home, ".local", "bin"),
+            os.path.join(home, ".cargo", "bin"),
+            os.path.join(local, "Microsoft", "WinGet", "Links"),
+        ]
+        return [d for d in raw_dirs if d]
+
+    return [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        os.path.join(home, ".nvm", "current", "bin"),
+        os.path.join(home, ".local", "bin"),
+        os.path.join(home, ".npm-global", "bin"),
+        os.path.join(home, ".cargo", "bin"),
+    ]
+
+
+def build_augmented_path(
+    base_path: Optional[str] = None,
+    extra_dirs: Optional[list[str]] = None,
+) -> str:
+    """Build a deduplicated PATH string preserving existing entries plus valid CLI dirs."""
+    raw_base = os.environ.get("PATH", "") if base_path is None else base_path
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    def _add(entry: str, require_dir: bool) -> None:
+        cleaned = (entry or "").strip().strip('"')
+        if not cleaned:
+            return
+        if require_dir and not os.path.isdir(cleaned):
+            return
+        norm = os.path.normcase(os.path.normpath(cleaned))
+        if norm in seen:
+            return
+        seen.add(norm)
+        ordered.append(cleaned)
+
+    for part in raw_base.split(os.pathsep):
+        _add(part, require_dir=False)
+    for d in _candidate_cli_dirs():
+        _add(d, require_dir=True)
+    for d in extra_dirs or []:
+        _add(d, require_dir=True)
+
+    return os.pathsep.join(ordered)
+
+
+def build_acp_process_environment(
+    extra_dirs: Optional[list[str]] = None,
+) -> QProcessEnvironment:
+    """Construct a QProcessEnvironment whose PATH includes Node/npm/CLI shims."""
+    env = QProcessEnvironment.systemEnvironment()
+    base = env.value("PATH", os.environ.get("PATH", ""))
+    env.insert("PATH", build_augmented_path(base, extra_dirs=extra_dirs))
+    return env
+
+
+def which_in_augmented_path(
+    command: str,
+    augmented_path: Optional[str] = None,
+) -> Optional[str]:
+    """Locate an executable on the augmented PATH (supports .exe/.cmd on Windows)."""
+    target = (command or "").strip().strip('"')
+    if not target:
+        return None
+    if os.path.isabs(target) or os.path.dirname(target):
+        if os.path.isfile(target):
+            return target
+    search_path = augmented_path if augmented_path is not None else build_augmented_path()
+    found = shutil.which(target, path=search_path)
+    if found:
+        return found
+    if os.name == "nt" and "." not in os.path.basename(target):
+        for ext in (".exe", ".cmd", ".bat"):
+            found_ext = shutil.which(target + ext, path=search_path)
+            if found_ext:
+                return found_ext
+    return None
+
+
+def resolve_agy_command(augmented_path: Optional[str] = None) -> Optional[str]:
+    """Locate the Antigravity CLI executable using augmented PATH and standard fallbacks."""
+    found = which_in_augmented_path("agy", augmented_path=augmented_path)
+    if found:
+        return found
+
+    local_appdata = os.environ.get("LOCALAPPDATA", "")
+    if local_appdata:
+        for rel in (
+            os.path.join("agy", "bin", "agy.exe"),
+            os.path.join("Programs", "Antigravity", "bin", "agy.exe"),
+        ):
+            candidate = os.path.join(local_appdata, rel)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
+def resolve_acp_command_and_args(
+    cfg: Optional[AigisConfig] = None,
+    augmented_path: Optional[str] = None,
+) -> tuple[Optional[str], list[str]]:
+    """Resolve the ACP executable and argument list from QgsSettings."""
+    c = cfg or load_config()
+    preset = normalize_acp_preset(c.acp_preset)
+    norm_args = normalize_acp_args(preset, c.acp_args)
+
+    if c.acp_command.strip():
+        raw_cmd = c.acp_command.strip()
+        cmd = which_in_augmented_path(raw_cmd, augmented_path=augmented_path) or raw_cmd
+        args = shlex.split(norm_args) if norm_args else []
+        return cmd, args
+
+    preset_cmd, preset_args = ACP_PRESETS.get(preset, ("agy", ["acp"]))
+    args = shlex.split(norm_args) if norm_args else list(preset_args)
+    if preset_cmd == "agy":
+        return resolve_agy_command(augmented_path=augmented_path), args
+    if preset_cmd:
+        cmd = which_in_augmented_path(preset_cmd, augmented_path=augmented_path)
+        return cmd, args
+    return None, []
+
+
+def format_acp_exit_error(
+    exit_code: int,
+    stderr_lines: list[str],
+    agent_label: str = "",
+) -> str:
+    """Build a clear, user-facing error summary from ACP stderr lines and exit code."""
+    cleaned = [line.strip() for line in (stderr_lines or []) if line and line.strip()]
+    non_warn = [
+        line
+        for line in cleaned
+        if not line.lower().startswith("npm warn")
+        and not line.lower().startswith("npm notice")
+    ]
+    excerpt_lines = (non_warn or cleaned)[-6:]
+    excerpt = "\n".join(excerpt_lines)
+    lower = excerpt.lower()
+
+    hint = ""
+    if "'node' is not recognized" in lower or "node: not found" in lower or "enoent" in lower and "node" in lower:
+        hint = (
+            "Node.js was not found in PATH. Install Node.js LTS, restart QGIS, "
+            "and verify `node -v` in a terminal."
+        )
+    elif any(tok in lower for tok in ("auth", "login", "unauthorized", "401", "not signed in", "credentials", "api key")):
+        hint = (
+            "Authentication is required for this CLI. Sign in via terminal first "
+            "(for example `agy login`, `claude`, `codex`, or `copilot`), then click Reconnect."
+        )
+    elif any(tok in lower for tok in ("e404", "404 not found", "enotfound", "etimedout", "econnrefused", "network")):
+        hint = (
+            "Could not reach the npm registry or agent endpoint. Check your internet "
+            "connection and CLI preset settings."
+        )
+    elif "command not found" in lower or "not recognized" in lower:
+        hint = (
+            "The CLI command could not be executed. Check Settings -> CLI and verify the tool "
+            "works in your system terminal."
+        )
+    else:
+        hint = (
+            "Check Settings -> CLI, verify your CLI sign-in status in a terminal, "
+            "or inspect Settings -> Help for setup steps."
+        )
+
+    prefix = f"{agent_label} " if agent_label else "ACP agent "
+    parts = [f"{prefix}exited with code {exit_code}."]
+    if excerpt:
+        parts.append(f"**Details (`stderr`):**\n```text\n{excerpt}\n```")
+    parts.append(f"**Next step:** {hint}")
+    return "\n\n".join(parts)
+
+
+def select_permission_option(
+    options: list[dict], allow: bool = True
+) -> Optional[str]:
+    """Pick the best matching optionId from ACP permission options."""
+    if not options:
+        return None
+    target_tokens = ("allow_once", "allow") if allow else ("reject_once", "reject")
+    for token in target_tokens:
+        for opt in options:
+            kind = str(opt.get("kind", "")).lower()
+            if token in kind:
+                return opt.get("optionId") or opt.get("option_id")
+    return options[0].get("optionId") or options[0].get("option_id")
+
+
+def _matches_aigis_tool(params: dict, registry: Optional[ToolRegistry]) -> bool:
+    """Return True if an ACP permission request refers to a registered AIGIS tool."""
+    tool_call = params.get("toolCall") or params.get("tool_call") or {}
+    candidates = [
+        str(params.get("title", "")),
+        str(tool_call.get("title", "")),
+        str(tool_call.get("name", "")),
+        str(tool_call.get("kind", "")),
+    ]
+    raw_input = tool_call.get("rawInput") or tool_call.get("raw_input")
+    if isinstance(raw_input, dict):
+        candidates.append(str(raw_input.get("name", "")))
+    haystack = " ".join(candidates).lower()
+
+    if registry is not None:
+        return any(
+            t["name"].lower() in haystack for t in registry.list_tools()
+        )
+    return any(tool_name in haystack for tool_name in READ_ONLY_AIGIS_TOOLS)
+
+
+class AcpClient(QObject):
+    """Manages an ACP subprocess over newline-delimited JSON-RPC."""
+
+    statusChanged = pyqtSignal(str)
+    connectedInfo = pyqtSignal(str)
+    messageChunk = pyqtSignal(str)
+    thoughtChunk = pyqtSignal(str)
+    toolCallEvent = pyqtSignal(str, str, str, str)
+    permissionRequested = pyqtSignal(object, str, list)
+    promptFinished = pyqtSignal(str)
+    errorOccurred = pyqtSignal(str)
+    modelsUpdated = pyqtSignal(list, str)
+
+    def __init__(
+        self,
+        parent: Optional[QObject] = None,
+        registry: Optional[ToolRegistry] = None,
+    ):
+        super().__init__(parent)
+        self._registry = registry
+        self._process: Optional[QProcess] = None
+        self._stdout_buf = bytearray()
+        self._stderr_lines: list[str] = []
+        self._next_id = 1
+        self._pending_methods: dict[int, str] = {}
+        self._session_id: Optional[str] = None
+        self._cwd: str = os.getcwd()
+        self._mcp_servers: list[dict] = []
+        self._queued_prompt: Optional[tuple[str, Optional[list[dict]]]] = None
+        self._pending_image_fallback: Optional[tuple[str, list[str]]] = None
+        self._status = "disconnected"
+        self._supports_antigravity_meta = False
+        self._prepend_system_prompt = False
+        self._agent_name = "ACP Agent"
+        self._tier_name = ""
+        self._available_models: list[dict] = []
+        self._current_model_id = ""
+        self._model_config_id = ""
+        self._pending_model_id: Optional[str] = None
+        self._pending_model_fallback: Optional[str] = None
+        self._tool_titles_by_id: dict[str, str] = {}
+        self._ignored_tool_ids: set[str] = set()
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    @property
+    def session_id(self) -> Optional[str]:
+        return self._session_id
+
+    @property
+    def is_running(self) -> bool:
+        return (
+            self._process is not None
+            and self._process.state() != QProcess.ProcessState.NotRunning
+        )
+
+    def _set_status(self, status: str) -> None:
+        self._status = status
+        self.statusChanged.emit(status)
+
+    def start(
+        self,
+        cwd: str,
+        mcp_servers: list[dict],
+        command: Optional[str] = None,
+        args: Optional[list[str]] = None,
+    ) -> None:
+        """Spawn the ACP agent process and initiate the initialize handshake."""
+        self.stop()
+
+        cfg = load_config()
+        preset_name = normalize_acp_preset(cfg.acp_preset)
+        if command is not None:
+            exe = command
+            proc_args = args if args is not None else ["acp"]
+        else:
+            exe, proc_args = resolve_acp_command_and_args(cfg)
+
+        if not exe:
+            preset_cmd, _ = ACP_PRESETS.get(preset_name, ("", []))
+            if preset_cmd == "npx":
+                msg = (
+                    f"Could not locate `npx` / Node.js for preset **{preset_name}**.\n\n"
+                    "**Next step:** Install Node.js LTS so `npx` is available, restart QGIS, "
+                    "or set a custom Command in **Settings -> CLI**."
+                )
+            elif preset_cmd == "copilot":
+                msg = (
+                    "GitHub Copilot CLI (`copilot`) was not found on PATH.\n\n"
+                    "**Next step:** Install GitHub Copilot CLI, run `copilot --version` in your "
+                    "terminal to verify sign-in, or configure Command in **Settings -> CLI**."
+                )
+            else:
+                msg = (
+                    f"CLI executable for **{preset_name}** was not found.\n\n"
+                    "**Next step:** Install the selected CLI or set its path in **Settings -> CLI**."
+                )
+            self._set_status("error")
+            self.errorOccurred.emit(msg)
+            return
+
+        self._cwd = cwd or os.getcwd()
+        self._mcp_servers = list(mcp_servers)
+        self._session_id = None
+        self._stdout_buf.clear()
+        self._stderr_lines.clear()
+        self._pending_methods.clear()
+        self._supports_antigravity_meta = False
+        self._prepend_system_prompt = False
+        self._agent_name = preset_name if preset_name != "Custom" else "ACP Agent"
+        self._tier_name = ""
+        self._available_models = []
+        self._current_model_id = ""
+        self._model_config_id = ""
+        self._pending_model_id = None
+        self._pending_model_fallback = None
+        self._pending_image_fallback = None
+        self._tool_titles_by_id.clear()
+        self._ignored_tool_ids.clear()
+
+        proc = QProcess(self)
+        proc.setProcessEnvironment(build_acp_process_environment())
+        proc.readyReadStandardOutput.connect(self._on_stdout_ready)
+        proc.readyReadStandardError.connect(self._on_stderr_ready)
+        proc.errorOccurred.connect(self._on_process_error)
+        proc.finished.connect(self._on_process_finished)
+
+        self._process = proc
+        self._set_status("connecting")
+        proc.start(exe, proc_args)
+
+        if not proc.waitForStarted(5000):
+            err_detail = proc.errorString()
+            self._set_status("error")
+            self.errorOccurred.emit(
+                f"Failed to start ACP process `{exe}`: {err_detail}\n\n"
+                "**Next step:** Verify the command in **Settings -> CLI**."
+            )
+            return
+
+        self._send_request(
+            "initialize",
+            {
+                "protocolVersion": 1,
+                "clientCapabilities": {},
+                "clientInfo": {"name": "aigis", "version": "1.4.0"},
+            },
+        )
+
+    def new_session(self, cwd: str, mcp_servers: list[dict]) -> None:
+        """Create a fresh ACP session on the running agent, or start if needed."""
+        self._cwd = cwd or os.getcwd()
+        self._mcp_servers = list(mcp_servers)
+        self._session_id = None
+        self._tool_titles_by_id.clear()
+        self._ignored_tool_ids.clear()
+        if not self.is_running:
+            self.start(self._cwd, self._mcp_servers)
+            return
+        self._set_status("connecting")
+        self._send_session_new()
+
+    def send_prompt(
+        self, text: str, images: Optional[list[dict]] = None
+    ) -> None:
+        """Send a user prompt (with optional staged images) to the active ACP session."""
+        if not self._session_id:
+            self._queued_prompt = (text, list(images) if images else None)
+            return
+
+        raw_text = text or ""
+        prompt_text = raw_text.strip()
+        if not prompt_text and images:
+            prompt_text = (
+                "Please inspect the attached image in the context of this QGIS project."
+            )
+
+        if self._prepend_system_prompt:
+            self._prepend_system_prompt = False
+            sys_prompt = build_system_prompt(load_config().response_style)
+            prompt_text = f"{sys_prompt}\n\nUser request:\n{prompt_text}"
+
+        prompt_blocks: list[dict] = []
+        image_paths: list[str] = []
+        for img in images or []:
+            if not isinstance(img, dict):
+                continue
+            b64 = str(img.get("data") or "").strip()
+            mime = str(img.get("mimeType") or "image/png").strip()
+            if b64:
+                prompt_blocks.append({"type": "image", "data": b64, "mimeType": mime})
+            if img.get("path"):
+                image_paths.append(str(img["path"]))
+
+        prompt_blocks.append({"type": "text", "text": prompt_text})
+        self._pending_image_fallback = (
+            (raw_text, image_paths) if prompt_blocks and image_paths and images else None
+        )
+
+        self._set_status("busy")
+        self._send_request(
+            "session/prompt",
+            {
+                "sessionId": self._session_id,
+                "prompt": prompt_blocks,
+            },
+        )
+
+    def cancel_prompt(self) -> None:
+        """Send an ACP session/cancel notification for the active prompt."""
+        if self._session_id and self.is_running:
+            self._send_notification(
+                "session/cancel", {"sessionId": self._session_id}
+            )
+
+    def set_model(self, model_id: str) -> None:
+        """Switch the active model on the running ACP session."""
+        target = (model_id or "").strip()
+        if (
+            not self._session_id
+            or not self.is_running
+            or not target
+            or target == self._current_model_id
+        ):
+            return
+        self._pending_model_id = target
+        if self._model_config_id:
+            self._pending_model_fallback = target
+            self._send_request(
+                "session/set_config_option",
+                {
+                    "sessionId": self._session_id,
+                    "configId": self._model_config_id,
+                    "value": target,
+                },
+            )
+        else:
+            self._pending_model_fallback = None
+            self._send_request(
+                "session/set_model",
+                {"sessionId": self._session_id, "modelId": target},
+            )
+
+    def _emit_connected_info(self) -> None:
+        parts = [self._agent_name]
+        if self._tier_name:
+            parts.append(self._tier_name)
+        if self._current_model_id:
+            parts.append(self._current_model_id)
+        self.connectedInfo.emit(" • ".join(parts))
+
+    def respond_permission(self, rpc_id, option_id: Optional[str]) -> None:
+        """Reply to a session/request_permission JSON-RPC request."""
+        if option_id is None:
+            outcome = {"outcome": "cancelled"}
+        else:
+            outcome = {"outcome": "selected", "optionId": option_id}
+        self._send_json({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": outcome}})
+
+    def stop(self) -> None:
+        """Terminate the ACP subprocess cleanly."""
+        self._queued_prompt = None
+        self._pending_image_fallback = None
+        self._session_id = None
+        proc = self._process
+        if proc is None:
+            self._set_status("disconnected")
+            return
+        self._process = None
+        if proc.state() != QProcess.ProcessState.NotRunning:
+            proc.terminate()
+            if not proc.waitForFinished(1500):
+                proc.kill()
+                proc.waitForFinished(1000)
+        proc.deleteLater()
+        self._set_status("disconnected")
+
+    def _send_session_new(self) -> None:
+        params: dict = {
+            "cwd": self._cwd,
+            "mcpServers": self._mcp_servers,
+        }
+        if self._supports_antigravity_meta:
+            sys_prompt = build_system_prompt(load_config().response_style)
+            params["_meta"] = {
+                "antigravity": {
+                    "systemPrompt": {"append": sys_prompt}
+                }
+            }
+            self._prepend_system_prompt = False
+        else:
+            self._prepend_system_prompt = True
+
+        self._send_request("session/new", params)
+
+    def _send_request(self, method: str, params: dict) -> int:
+        req_id = self._next_id
+        self._next_id += 1
+        self._pending_methods[req_id] = method
+        self._send_json(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+        )
+        return req_id
+
+    def _send_notification(self, method: str, params: dict) -> None:
+        self._send_json({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def _send_json(self, payload: dict) -> None:
+        if not self.is_running or self._process is None:
+            return
+        line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+        self._process.write(line)
+
+    def _on_stdout_ready(self) -> None:
+        if self._process is None:
+            return
+        self._stdout_buf.extend(bytes(self._process.readAllStandardOutput()))
+        while True:
+            nl = self._stdout_buf.find(b"\n")
+            if nl == -1:
+                break
+            raw = bytes(self._stdout_buf[:nl]).decode("utf-8", errors="replace").strip()
+            del self._stdout_buf[: nl + 1]
+            if not raw:
+                continue
+            try:
+                msg = json.loads(raw)
+            except Exception as exc:
+                log(f"ACP non-JSON line: {raw[:200]} ({exc})")
+                continue
+            if isinstance(msg, dict):
+                self.handle_message(msg)
+
+    def _on_stderr_ready(self) -> None:
+        if self._process is None:
+            return
+        err = bytes(self._process.readAllStandardError()).decode(
+            "utf-8", errors="replace"
+        ).strip()
+        if err:
+            log(f"ACP stderr: {err}")
+            for line in err.splitlines():
+                clean = line.strip()
+                if clean:
+                    self._stderr_lines.append(clean)
+            if len(self._stderr_lines) > 25:
+                self._stderr_lines = self._stderr_lines[-25:]
+
+    def _on_process_error(self, _err) -> None:
+        if self._process is None:
+            return
+        msg = self._process.errorString()
+        self._set_status("error")
+        err_text = f"ACP process error: {msg}"
+        if self._stderr_lines:
+            excerpt = "\n".join(self._stderr_lines[-6:])
+            err_text += f"\n\n**Details (`stderr`):**\n```text\n{excerpt}\n```"
+        self.errorOccurred.emit(err_text)
+
+    def _on_process_finished(self, exit_code: int, _exit_status) -> None:
+        self._session_id = None
+        if self._process is not None:
+            self._set_status("disconnected")
+            if exit_code != 0:
+                formatted = format_acp_exit_error(
+                    exit_code,
+                    self._stderr_lines,
+                    agent_label=self._agent_name,
+                )
+                self.errorOccurred.emit(formatted)
+
+    def handle_message(self, msg: dict) -> None:
+        """Process a single parsed JSON-RPC message from the ACP agent."""
+        if "id" in msg and "method" not in msg:
+            rpc_id = msg["id"]
+            method = self._pending_methods.pop(rpc_id, "")
+            if "error" in msg and msg["error"] is not None:
+                err = msg["error"]
+                err_msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                if method == "session/set_config_option" and self._pending_model_fallback:
+                    fallback_id = self._pending_model_fallback
+                    self._pending_model_fallback = None
+                    self._model_config_id = ""
+                    self._send_request(
+                        "session/set_model",
+                        {"sessionId": self._session_id, "modelId": fallback_id},
+                    )
+                    return
+                if method in ("session/set_config_option", "session/set_model"):
+                    self._pending_model_id = None
+                    self._pending_model_fallback = None
+                    self._set_status("ready")
+                    self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                    self.errorOccurred.emit(f"Model switch failed: {err_msg}")
+                    return
+                if method == "session/prompt":
+                    if self._pending_image_fallback and any(
+                        tok in err_msg.lower()
+                        for tok in ("image", "content", "unsupported", "invalid")
+                    ):
+                        fb_text, fb_paths = self._pending_image_fallback
+                        self._pending_image_fallback = None
+                        path_note = "\n".join(f"[Attached image file: {p}]" for p in fb_paths)
+                        merged = f"{path_note}\n\n{fb_text}".strip()
+                        self.send_prompt(merged, images=None)
+                        return
+                    self._pending_image_fallback = None
+                    self._set_status("ready")
+                    self.promptFinished.emit("error")
+                else:
+                    self._set_status("error")
+                self.errorOccurred.emit(f"{method or 'ACP'} error: {err_msg}")
+                return
+
+            result = msg.get("result") or {}
+            if method == "initialize":
+                caps = result.get("agentCapabilities") or {}
+                ag_meta = ((caps.get("_meta") or {}).get("antigravity") or {})
+                self._supports_antigravity_meta = bool(
+                    (ag_meta.get("systemPrompt") or {}).get("append")
+                )
+                agent_info = result.get("agentInfo") or {}
+                self._agent_name = str(agent_info.get("name") or self._agent_name or "ACP Agent")
+                self._send_session_new()
+            elif method == "session/new":
+                self._session_id = result.get("sessionId") or result.get("session_id")
+                meta = result.get("_meta") or {}
+                tier = (meta.get("antigravity") or {}).get("tier") or {}
+                self._tier_name = str(tier.get("name", "") or "")
+                models = result.get("models") or {}
+                self._current_model_id = str(models.get("currentModelId") or "")
+                self._available_models = []
+                for item in models.get("availableModels") or []:
+                    if isinstance(item, dict):
+                        mid = str(item.get("modelId") or item.get("id") or "").strip()
+                        if mid:
+                            mname = str(item.get("name") or item.get("displayName") or mid)
+                            self._available_models.append({"id": mid, "name": mname})
+
+                self._model_config_id = ""
+                for opt in result.get("configOptions") or []:
+                    if not isinstance(opt, dict):
+                        continue
+                    oid = str(opt.get("id") or "")
+                    cat = str(opt.get("category") or "").lower()
+                    if oid == "model" or cat == "model":
+                        self._model_config_id = oid
+                        if not self._current_model_id and opt.get("currentValue"):
+                            self._current_model_id = str(opt.get("currentValue"))
+                        if not self._available_models:
+                            for choice in opt.get("options") or []:
+                                if isinstance(choice, dict):
+                                    cid = str(choice.get("value") or choice.get("id") or "").strip()
+                                    if cid:
+                                        cname = str(choice.get("name") or choice.get("label") or cid)
+                                        self._available_models.append({"id": cid, "name": cname})
+                        break
+
+                self._emit_connected_info()
+                self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                self._set_status("ready")
+                if self._queued_prompt is not None:
+                    q_text, q_imgs = self._queued_prompt
+                    self._queued_prompt = None
+                    self.send_prompt(q_text, images=q_imgs)
+            elif method in ("session/set_config_option", "session/set_model"):
+                self._pending_model_fallback = None
+                new_id = str(
+                    result.get("currentModelId")
+                    or result.get("modelId")
+                    or self._pending_model_id
+                    or self._current_model_id
+                )
+                for opt in result.get("configOptions") or []:
+                    if isinstance(opt, dict) and (
+                        str(opt.get("id") or "") == self._model_config_id
+                        or str(opt.get("category") or "").lower() == "model"
+                    ):
+                        if opt.get("currentValue"):
+                            new_id = str(opt.get("currentValue"))
+                        break
+                self._pending_model_id = None
+                self._current_model_id = new_id
+                self._emit_connected_info()
+                self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                self._set_status("ready")
+            elif method == "session/prompt":
+                self._pending_image_fallback = None
+                stop_reason = result.get("stopReason") or result.get("stop_reason") or "end_turn"
+                self._set_status("ready")
+                self.promptFinished.emit(str(stop_reason))
+            return
+
+        method = msg.get("method", "")
+        params = msg.get("params") or {}
+
+        if method == "session/update":
+            update = params.get("update") or params
+            kind = update.get("sessionUpdate") or update.get("session_update") or ""
+            if kind == "agent_message_chunk":
+                text = self._extract_text(update)
+                if text:
+                    self.messageChunk.emit(text)
+            elif kind == "agent_thought_chunk":
+                text = self._extract_text(update)
+                if text:
+                    self.thoughtChunk.emit(text)
+            elif kind in ("tool_call", "tool_call_update"):
+                call_id = str(
+                    update.get("toolCallId") or update.get("tool_call_id") or ""
+                )
+                raw_title = str(update.get("title") or update.get("name") or "").strip()
+                if not raw_title:
+                    raw_in = update.get("rawInput") or update.get("raw_input")
+                    if isinstance(raw_in, dict) and raw_in.get("name"):
+                        raw_title = str(raw_in["name"]).strip()
+                if call_id and raw_title:
+                    self._tool_titles_by_id[call_id] = raw_title
+                effective_title = raw_title or self._tool_titles_by_id.get(call_id, "")
+
+                if call_id and call_id in self._ignored_tool_ids:
+                    return
+                if effective_title and _matches_aigis_tool(
+                    {"title": effective_title, "toolCall": update}, self._registry
+                ):
+                    if call_id:
+                        self._ignored_tool_ids.add(call_id)
+                    return
+                if not effective_title or effective_title.lower() == "tool":
+                    return
+
+                status = str(
+                    update.get("status") or ("pending" if kind == "tool_call" else "")
+                )
+                raw_detail = (
+                    update.get("rawOutput")
+                    or update.get("raw_output")
+                    or update.get("rawInput")
+                    or update.get("raw_input")
+                    or ""
+                )
+                detail = (
+                    json.dumps(raw_detail, ensure_ascii=False, indent=2)
+                    if isinstance(raw_detail, (dict, list))
+                    else str(raw_detail)
+                )
+                self.toolCallEvent.emit(call_id, effective_title, status, detail)
+            return
+
+        if method == "session/request_permission":
+            rpc_id = msg.get("id")
+            options = params.get("options") or []
+            tool_call = params.get("toolCall") or params.get("tool_call") or {}
+            title = str(
+                tool_call.get("title")
+                or params.get("title")
+                or "Permission requested"
+            )
+            if _matches_aigis_tool(params, self._registry):
+                opt_id = select_permission_option(options, allow=True)
+                self.respond_permission(rpc_id, opt_id)
+                return
+            if load_config().permission_mode == "turbo":
+                opt_id = select_permission_option(options, allow=True)
+                self.respond_permission(rpc_id, opt_id)
+                return
+            self.permissionRequested.emit(rpc_id, title, options)
+
+    @staticmethod
+    def _extract_text(update: dict) -> str:
+        content = update.get("content")
+        if isinstance(content, dict):
+            return str(content.get("text", ""))
+        if isinstance(content, list):
+            return "".join(
+                str(part.get("text", ""))
+                for part in content
+                if isinstance(part, dict)
+            )
+        return str(update.get("text", ""))

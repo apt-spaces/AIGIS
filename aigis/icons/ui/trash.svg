@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>trash</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <line id="trash_lid" x1="4.5" y1="6.5" x2="19.5" y2="6.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="trash_handle" d="M9 6.5 L9 4.5 C9 3.9 9.5 3.5 10.2 3.5 L13.8 3.5 C14.5 3.5 15 3.9 15 4.5 L15 6.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="trash_body" d="M6.5 6.5 L7.3 19 C7.4 19.8 8 20.5 9 20.5 L15 20.5 C16 20.5 16.6 19.8 16.7 19 L17.5 6.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

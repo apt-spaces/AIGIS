@@ -1,0 +1,38 @@
+{
+  "osm_standard": {
+    "title": "OpenStreetMap Standard",
+    "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    "zmin": 0,
+    "zmax": 19
+  },
+  "esri_world_imagery": {
+    "title": "Esri World Imagery",
+    "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    "zmin": 0,
+    "zmax": 19
+  },
+  "esri_world_topo": {
+    "title": "Esri World Topographic",
+    "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+    "zmin": 0,
+    "zmax": 19
+  },
+  "opentopomap": {
+    "title": "OpenTopoMap",
+    "url": "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+    "zmin": 0,
+    "zmax": 17
+  },
+  "carto_positron": {
+    "title": "CartoDB Positron (Light)",
+    "url": "https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+    "zmin": 0,
+    "zmax": 19
+  },
+  "carto_dark": {
+    "title": "CartoDB Dark Matter",
+    "url": "https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+    "zmin": 0,
+    "zmax": 19
+  }
+}

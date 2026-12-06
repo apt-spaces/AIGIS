@@ -1,0 +1,315 @@
+"""Render pixel-accurate screenshots of AIGIS v1.4.0 UI/UX into docs/screenshots/."""
+
+import os
+import sys
+import tempfile
+
+from qgis.PyQt.QtGui import QColor, QImage, QPainter
+from qgis.core import QgsApplication, QgsSettings
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from aigis.storage.history import HistoryStore
+from aigis.ui.dock import AigisDock
+from aigis.ui.history_dialog import HistoryDialog
+from aigis.ui.image_card import ImagePreviewCard
+from aigis.ui.message_card import MessageCard
+from aigis.ui.permission_card import PermissionCard
+from aigis.ui.settings_dialog import SettingsDialog
+from aigis.ui.step_card import StepCard, TurnStepsGroup
+
+
+def _grab(widget, app, path: str) -> None:
+    widget.show()
+    for _ in range(4):
+        app.processEvents()
+    pix = widget.grab()
+    pix.save(path, "PNG")
+    print(f"Saved: {path}")
+
+
+def _ensure_preview_png(tmp_dir: str) -> str:
+    out = os.path.join(tmp_dir, "sample_preview.png")
+    img = QImage(480, 280, QImage.Format.Format_ARGB32)
+    img.fill(QColor("#F8FAFC"))
+    p = QPainter(img)
+    p.setPen(QColor("#CBD5E1"))
+    p.drawRect(18, 18, 340, 236)
+    p.setPen(QColor("#991B1B"))
+    p.setBrush(QColor("#DC2626"))
+    p.drawRect(120, 42, 74, 58)
+    p.drawRect(138, 114, 86, 92)
+    p.drawRect(64, 184, 52, 34)
+    p.setPen(QColor("#0F172A"))
+    p.drawText(28, 36, "Peta Uji AIGIS")
+    p.drawText(374, 42, "Legend")
+    p.setBrush(QColor("#DC2626"))
+    p.drawRect(374, 52, 14, 10)
+    p.drawText(394, 61, "Desa")
+    p.drawLine(32, 240, 102, 240)
+    p.drawText(32, 235, "0   250   500 m")
+    p.end()
+    img.save(out, "PNG")
+    return out
+
+
+def main() -> None:
+    app = QgsApplication([], True)
+    app.initQgis()
+
+    out_dir = os.path.join(REPO_ROOT, "docs", "screenshots")
+    os.makedirs(out_dir, exist_ok=True)
+
+    settings = QgsSettings()
+    orig_theme = settings.value("aigis/ui_theme", "auto", type=str)
+    orig_perm = settings.value("aigis/permission_mode", "", type=str)
+    orig_lang = settings.value("aigis/ui_language", "en", type=str)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        preview_png = _ensure_preview_png(tmp_dir)
+
+        try:
+            # 1 & 2: Welcome Hero + Quick Chips + Permission Pill (Light & Dark)
+            settings.setValue("aigis/ui_theme", "light")
+            settings.setValue("aigis/permission_mode", "default")
+            dock = AigisDock()
+            dock.setFloating(True)
+            dock.resize(420, 680)
+            dock._on_models_updated(
+                [
+                    {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+                    {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5"},
+                    {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
+                ],
+                "gemini-4-neon-high",
+            )
+            dock._on_connected_info("Antigravity • Google AI Pro • gemini-4-neon-high")
+            dock._on_status_changed("ready")
+            dock.apply_theme()
+            _grab(dock, app, os.path.join(out_dir, "01_welcome_light.png"))
+
+            settings.setValue("aigis/ui_theme", "dark")
+            dock.apply_theme()
+            _grab(dock, app, os.path.join(out_dir, "02_welcome_dark.png"))
+
+            # 3 & 4: Active Chat Flow with Blockquote, TurnStepsGroup, Staged Chip, & Preview (Light & Dark)
+            dock._hide_welcome()
+            dock._append_card(
+                MessageCard(
+                    "user",
+                    "> Pastikan raster tersisa konsisten.\n\nTambahkan basemap esri_world_imagery lalu render preview peta",
+                    dock.feed_container,
+                )
+            )
+            grp = TurnStepsGroup(dock.feed_container)
+            step1 = StepCard(
+                "add_basemap",
+                detail='{\n  "name": "esri_world_imagery"\n}',
+                parent=grp.steps_container,
+            )
+            step1.set_finished(True, "Added Esri World Imagery at bottom of layer tree", 142)
+            grp.add_step(step1)
+            step2 = StepCard(
+                "render_map_preview",
+                detail='{\n  "width": 480,\n  "height": 280\n}',
+                parent=grp.steps_container,
+            )
+            step2.set_finished(True, "Rendered PNG preview", 95)
+            grp.add_step(step2)
+            grp.finalize(collapse=True, duration_s=1.4)
+            dock._append_card(grp)
+
+            dock._append_card(
+                ImagePreviewCard(preview_png, caption="Peta_Uji_AIGIS_preview.png", parent=dock.feed_container)
+            )
+
+            dock._append_card(
+                MessageCard(
+                    "assistant",
+                    "Basemap **Esri World Imagery** sudah dimuat ke bagian bawah panel Layers.\n\n"
+                    "- Layer: `desa` (`EPSG:32650`, 5 fitur)\n"
+                    "- Basemap: `Esri World Imagery` (`XYZ`)",
+                    dock.feed_container,
+                )
+            )
+
+            perm = PermissionCard(
+                101,
+                "remove_layer [destructive]",
+                [
+                    {"optionId": "allow", "kind": "allow_once"},
+                    {"optionId": "reject", "kind": "reject_once"},
+                ],
+                detail='{\n  "layer": "desa_temp"\n}',
+                parent=dock.feed_container,
+            )
+            dock._append_card(perm)
+            dock.stage_attachment(preview_png)
+            dock._sync_undo_button(2)
+            dock._on_status_changed("busy")
+            dock._user_scrolled_up = True
+            dock._has_unread_below = True
+            dock._update_jump_button()
+
+            settings.setValue("aigis/ui_theme", "light")
+            dock.apply_theme()
+            _grab(dock, app, os.path.join(out_dir, "03_chat_flow_light.png"))
+
+            settings.setValue("aigis/ui_theme", "dark")
+            dock.apply_theme()
+            _grab(dock, app, os.path.join(out_dir, "04_chat_flow_dark.png"))
+            dock.close()
+            dock.deleteLater()
+
+            # 5, 7, 8, 9, 10: Settings Dialog (4 Tabs, ? Hint Popover, Live Bahasa Indonesia)
+            settings.setValue("aigis/ui_theme", "light")
+            sdlg = SettingsDialog()
+            sdlg.resize(580, 480)
+            sdlg.tabs.setCurrentIndex(0)  # General tab
+            _grab(sdlg, app, os.path.join(out_dir, "08_settings_general_cli.png"))
+
+            sdlg.tabs.setCurrentIndex(1)  # CLI tab + open ? hint popup for cli_preset
+            sdlg.show()
+            for _ in range(4):
+                app.processEvents()
+            cli_btn = next(
+                (b for b in sdlg.help_buttons if b.property("helpKey") == "cli_preset"),
+                None,
+            )
+            if cli_btn is not None:
+                sdlg._show_help_popup("cli_preset", cli_btn)
+                for _ in range(3):
+                    app.processEvents()
+            pix_cli = sdlg.grab()
+            if sdlg._active_popup is not None:
+                pop_pix = sdlg._active_popup.grab()
+                rel_pos = sdlg.mapFromGlobal(sdlg._active_popup.pos())
+                painter = QPainter(pix_cli)
+                painter.drawPixmap(rel_pos, pop_pix)
+                painter.end()
+                sdlg._active_popup.close()
+            cli_out = os.path.join(out_dir, "09_settings_cli_hint.png")
+            pix_cli.save(cli_out, "PNG")
+            print(f"Saved: {cli_out}")
+
+            sdlg.tabs.setCurrentIndex(2)  # Show API-Key tab with top-aligned stretch & ? buttons
+            _grab(sdlg, app, os.path.join(out_dir, "05_settings_dialog.png"))
+            sdlg.tabs.setCurrentIndex(3)  # Also capture Help tab (English)
+            _grab(sdlg, app, os.path.join(out_dir, "07_settings_help.png"))
+
+            # Live i18n switch to Indonesian on Help tab
+            idx_id = sdlg.lang_combo.findData("id")
+            if idx_id >= 0:
+                sdlg.lang_combo.setCurrentIndex(idx_id)
+                for _ in range(3):
+                    app.processEvents()
+            _grab(sdlg, app, os.path.join(out_dir, "10_settings_help_id.png"))
+            sdlg.close()
+            sdlg.deleteLater()
+
+            # 11: Expanded TurnStepsGroup, Inline Image Attachment, Cancel Separation, Red ! Error, Multi-line Composer & Turbo Pill
+            settings.setValue("aigis/ui_theme", "light")
+            settings.setValue("aigis/permission_mode", "turbo")
+            dock2 = AigisDock()
+            dock2.setFloating(True)
+            dock2.resize(420, 740)
+            dock2._hide_welcome()
+            dock2._on_models_updated(
+                [
+                    {"id": "gemini-2.5-flash", "name": "gemini-2.5-flash"},
+                    {"id": "gemini-2.5-pro", "name": "gemini-2.5-pro"},
+                ],
+                "gemini-2.5-flash",
+                persist=False,
+            )
+            dock2._append_card(
+                MessageCard(
+                    "user",
+                    "Tolong periksa area pada screenshot peta ini lalu cek schema layernya.",
+                    dock2.feed_container,
+                    attachments=[
+                        {"path": preview_png, "kind": "image", "name": "sample_preview.png"}
+                    ],
+                )
+            )
+            grp2 = TurnStepsGroup(dock2.feed_container)
+            st1 = StepCard(
+                "get_project_context",
+                detail='{\n  "include_extent": true\n}',
+                parent=grp2.steps_container,
+            )
+            st1.set_finished(True, '{"crs": "EPSG:32650", "layer_count": 3}', 18)
+            st1.toggle_details()
+            grp2.add_step(st1)
+            st2 = StepCard(
+                "get_layer_schema",
+                detail='{\n  "layer": "desa"\n}',
+                parent=grp2.steps_container,
+            )
+            st2.set_finished(True, '{"fields": ["kode_desa", "luas_ha"]}', 24)
+            grp2.add_step(st2)
+            grp2.finalize(collapse=False, duration_s=2.1)
+            dock2._append_card(grp2)
+
+            dock2._append_card(
+                MessageCard("system", "Info: Operation cancelled by user", dock2.feed_container)
+            )
+            dock2._append_card(
+                MessageCard(
+                    "assistant",
+                    "Siap, proses sebelumnya dibatalkan. Silakan lanjutkan perintah baru.",
+                    dock2.feed_container,
+                )
+            )
+            dock2._append_card(
+                MessageCard(
+                    "system",
+                    "Claude Code exited with code 1.\n\n**Details (`stderr`):**\n```text\n'node' is not recognized as an internal or external command\n```\n\n**Next step:** Install Node.js LTS, restart QGIS, and verify `node -v` in a terminal.",
+                    dock2.feed_container,
+                    is_error=True,
+                )
+            )
+            dock2.input.setPlainText(
+                "Sekarang buatkan layout A3 landscape untuk layer desa beserta legenda, skala batang, dan panah utara yang rapi."
+            )
+            dock2.apply_theme()
+            _grab(dock2, app, os.path.join(out_dir, "11_steps_expanded_error_cancel.png"))
+            dock2.close()
+            dock2.deleteLater()
+
+            # 6: History Dialog
+            db_path = os.path.join(tmp_dir, "history_preview.db")
+            store = HistoryStore(db_path)
+            s1 = store.new_session("Analisis Buffer Saluran 50m", "acp")
+            store.add_message(s1, "user", "Buat buffer 50m dari layer SALURAN-LN_50N")
+            store.add_message(s1, "tool", "run_algorithm ✔ (171 ms)")
+            store.add_message(s1, "assistant", "Buffer 50 meter selesai dibuat (92 fitur, EPSG:32650).")
+            s2 = store.new_session("Print Layout Peta Desa A3", "acp")
+            store.add_message(s2, "user", "Buatkan Print Layout A3 landscape dan export ke PDF")
+            store.add_message(s2, "tool", "create_print_layout ✔ (95 ms)")
+            store.add_message(s2, "assistant", "Layout selesai diekspor ke Peta_Uji_AIGIS.pdf.")
+            s3 = store.new_session("Klasifikasi Tutupan Lahan Sentinel-2", "acp")
+            store.add_message(s3, "user", "Cari citra Sentinel-2 terbaru di area kanvas")
+            store.add_message(s3, "assistant", "Ditemukan 3 scene Sentinel-2 L2A dengan tutupan awan < 10%.")
+
+            hdlg = HistoryDialog(store)
+            hdlg.resize(740, 480)
+            _grab(hdlg, app, os.path.join(out_dir, "06_history_dialog.png"))
+            hdlg.close()
+            hdlg.deleteLater()
+        finally:
+            settings.setValue("aigis/ui_theme", orig_theme)
+            settings.setValue("aigis/ui_language", orig_lang)
+            if orig_perm:
+                settings.setValue("aigis/permission_mode", orig_perm)
+            else:
+                settings.remove("aigis/permission_mode")
+            settings.remove("aigis/cached_models_by_backend_json")
+
+    app.exitQgis()
+
+
+if __name__ == "__main__":
+    main()

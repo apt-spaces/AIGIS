@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>step_run</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="step_run_ring" d="M3 12 C3 7.029 7.029 3 12 3 C16.971 3 21 7.029 21 12 C21 16.971 16.971 21 12 21 C7.029 21 3 16.971 3 12 Z" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-miterlimit="10" stroke-dasharray="10 6"/>
+    <polygon id="step_run_node" points="12,9.5 14.5,12 12,14.5 9.5,12" fill="#12192c"/></g>
+</svg>

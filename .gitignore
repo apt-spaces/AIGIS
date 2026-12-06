@@ -1,0 +1,39 @@
+# Local review, personal rules, & test outputs
+REVIEW.docx
+*.docx
+GEMINI.md
+MEMORY.md
+AIGIS-LOGO/
+ADD-INS_ASSETS*
+docs/REVIEW_CHECKLIST.md
+eval_report.md
+map_canvas.png
+Peta_*
+
+# Build & release archives
+dist/
+build/
+*.zip
+
+# Databases, logs, & runtime connection files
+*.db
+*.sqlite
+*.log
+mcp_connection.json
+
+# Secrets & environment files
+.env
+.env.*
+*.key
+*.pem
+secrets.*
+
+# Python & IDE caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

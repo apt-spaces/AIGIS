@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>retry</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="retry_top" d="M4.5 11 C4.956 7.869 7.258 5.324 10.327 4.557 C13.396 3.79 16.624 4.952 18.5 7.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline id="retry_top_head" points="19,4 19,8 15,8" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="retry_bot" d="M19.5 13 C19.044 16.131 16.742 18.676 13.673 19.443 C10.604 20.21 7.376 19.048 5.5 16.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline id="retry_bot_head" points="5,20 5,16 9,16" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

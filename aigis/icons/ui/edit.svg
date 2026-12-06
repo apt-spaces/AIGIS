@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+  <title>edit</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <line id="edit_line" x1="13" y1="19.5" x2="20" y2="19.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon id="edit_pen" points="15.8,4.2 19.8,8.2 8.5,19.5 4,20 4.5,15.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

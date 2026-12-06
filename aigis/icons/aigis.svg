@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="440" viewBox="0 0 440 440">
+  <defs>
+    <linearGradient id="aigisChevronGrad" x1="0" y1="238.605" x2="440" y2="14.985" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38E54D"/>
+      <stop offset="0.52" stop-color="#00B4D8"/>
+      <stop offset="1" stop-color="#185ADB"/>
+    </linearGradient>
+    <linearGradient id="aigisCrestGrad" x1="128" y1="265" x2="312" y2="145" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#00B4D8"/>
+      <stop offset="1" stop-color="#134EA8"/>
+    </linearGradient>
+    <linearGradient id="chevronGloss" x1="220" y1="1.605" x2="220" y2="158.605" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.50"/>
+      <stop offset="0.55" stop-color="#e6fff8" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="crestGloss" x1="220" y1="141.605" x2="220" y2="223.605" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.46"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <title>AIGIS</title>
+  <g transform="translate(0, 73.2)">
+    <path d="M0 238.605 L187.84 14.985 C204.62 -4.995 235.38 -4.995 252.16 14.985 L440 238.605 L367.05 238.605 C358.78 238.605 350.93 234.945 345.61 228.615 L246.03 110.075 C232.45 93.895 207.55 93.895 193.97 110.075 L94.39 228.615 C89.07 234.945 81.22 238.605 72.95 238.605 Z" fill="url(#aigisChevronGrad)"/>
+    <path d="M128 238.605 L204.69 147.315 C212.68 137.795 227.32 137.795 235.31 147.315 L312 238.605 C272 238.605 244 293.605 220 293.605 C196 293.605 168 238.605 128 238.605 Z" fill="url(#aigisCrestGrad)"/>
+    <path d="M79 151.605 L190.81 17.505 C206.01 -0.715 233.99 -0.715 249.19 17.505 L361 151.605 C309 108.605 269 79.605 220 79.605 C171 79.605 131 108.605 79 151.605 Z" fill="url(#chevronGloss)"/>
+    <path d="M157 209.605 L207.73 148.955 C214.12 141.305 225.88 141.305 232.27 148.955 L283 209.605 C254 195.605 236 191.605 220 191.605 C204 191.605 186 195.605 157 209.605 Z" fill="url(#crestGloss)"/>
+  </g>
+</svg>
