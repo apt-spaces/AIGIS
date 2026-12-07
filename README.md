@@ -78,6 +78,3 @@ Restart QGIS, then enable **AIGIS** in **Plugins → Manage and Install Plugins*
 - [docs/TOOLS_REFERENCE.md](docs/TOOLS_REFERENCE.md) — Available tools and prompt examples
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — Common fixes, offline Ollama setup, and testing
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) — Release notes
-
-
-//tana
