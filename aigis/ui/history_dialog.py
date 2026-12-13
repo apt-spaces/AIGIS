@@ -23,7 +23,7 @@ from ..storage.history import HistoryStore
 from .icons import svg_icon
 from .message_card import MessageCard
 from .step_card import StepCard
-from .theme import card_colors, is_dark
+from .theme import card_colors, dialog_stylesheet, is_dark
 
 
 def _format_session_row(sess: dict) -> str:
@@ -41,6 +41,7 @@ class HistoryDialog(QDialog):
 
     def __init__(self, store: HistoryStore, parent=None):
         super().__init__(parent)
+        self.setObjectName("AigisHistoryDialog")
         self.setWindowTitle(self.tr("AIGIS Chat History"))
         self.resize(780, 520)
         self._store = store
@@ -142,36 +143,39 @@ class HistoryDialog(QDialog):
         self._reload_sessions()
 
     def _apply_styles(self) -> None:
-        pal = card_colors(is_dark(self))
+        dark = is_dark(self)
+        pal = card_colors(dark)
         u = pal["ui"]
         self.delete_btn.setIcon(svg_icon("trash", u["danger"], 14))
         self.count_label.setStyleSheet(f"color: {u['muted']}; font-size: 11px;")
         self.setStyleSheet(
-            f"QDialog {{ background-color: {u['surface']}; color: {u['text']}; }}"
-            f"QLineEdit#AigisHistorySearch {{ background-color: {u['panel']}; color: {u['text']}; "
-            f"border: 1px solid {u['border']}; border-radius: 8px; padding: 6px 10px; font-size: 11.5px; }}"
-            f"QLineEdit#AigisHistorySearch:focus {{ border-color: {u['accent']}; }}"
-            f"QPushButton#AigisSelectAllBtn {{ background: transparent; border: none; "
-            f"color: {u['accent']}; font-size: 11px; font-weight: 600; padding: 2px 4px; }}"
-            f"QPushButton#AigisSelectAllBtn:hover {{ text-decoration: underline; }}"
-            f"QListWidget#AigisHistoryList {{ background-color: transparent; border: none; outline: none; }}"
-            f"QListWidget#AigisHistoryList::item {{ background-color: {u['panel']}; color: {u['text']}; "
-            f"border: 1px solid {u['border']}; border-radius: 8px; padding: 8px 10px; font-size: 11.5px; }}"
-            f"QListWidget#AigisHistoryList::item:hover {{ background-color: {u['ghost_hover']}; "
-            f"border-color: {u['accent_border']}; }}"
-            f"QListWidget#AigisHistoryList::item:selected {{ background-color: {u['accent']}; "
-            f"color: #FFFFFF; border-color: {u['accent']}; }}"
-            f"QScrollArea#AigisHistoryPreview, QWidget#AigisHistoryPreviewBody {{ "
-            f"background-color: {u['panel']}; border: 1px solid {u['border']}; border-radius: 10px; }}"
-            f"QWidget#AigisHistoryPreviewBody {{ border: none; }}"
-            f"QPushButton#AigisHistoryDeleteBtn {{ background-color: transparent; color: {u['danger']}; "
-            f"border: 1px solid {u['danger']}; border-radius: 8px; padding: 5px 12px; font-weight: 600; }}"
-            f"QPushButton#AigisHistoryDeleteBtn:hover {{ background-color: {u['danger']}; color: #FFFFFF; }}"
-            f"QPushButton#AigisHistoryDeleteBtn:disabled {{ color: {u['muted']}; border-color: {u['border']}; }}"
-            f"QPushButton#AigisHistoryOpenBtn {{ background-color: {u['accent']}; color: #FFFFFF; "
-            f"border: none; border-radius: 8px; padding: 6px 16px; font-weight: 600; }}"
-            f"QPushButton#AigisHistoryOpenBtn:hover {{ background-color: {u['accent_hover']}; }}"
-            f"QPushButton#AigisHistoryOpenBtn:disabled {{ background-color: {u['border']}; color: {u['muted']}; }}"
+            dialog_stylesheet(dark, "AigisHistoryDialog")
+            + f"""
+            QLineEdit#AigisHistorySearch {{ background-color: {u['panel']}; color: {u['text']};
+                border: 1px solid {u['border']}; border-radius: 8px; padding: 6px 10px; font-size: 11.5px; }}
+            QLineEdit#AigisHistorySearch:focus {{ border-color: {u['accent']}; }}
+            QPushButton#AigisSelectAllBtn {{ background: transparent; border: none;
+                color: {u['accent']}; font-size: 11px; font-weight: 600; padding: 2px 4px; }}
+            QPushButton#AigisSelectAllBtn:hover {{ text-decoration: underline; }}
+            QListWidget#AigisHistoryList {{ background-color: transparent; border: none; outline: none; }}
+            QListWidget#AigisHistoryList::item {{ background-color: {u['panel']}; color: {u['text']};
+                border: 1px solid {u['border']}; border-radius: 8px; padding: 8px 10px; font-size: 11.5px; }}
+            QListWidget#AigisHistoryList::item:hover {{ background-color: {u['ghost_hover']};
+                border-color: {u['accent_border']}; }}
+            QListWidget#AigisHistoryList::item:selected {{ background-color: {u['accent']};
+                color: #FFFFFF; border-color: {u['accent']}; }}
+            QScrollArea#AigisHistoryPreview, QWidget#AigisHistoryPreviewBody {{
+                background-color: {u['panel']}; border: 1px solid {u['border']}; border-radius: 10px; }}
+            QWidget#AigisHistoryPreviewBody {{ border: none; }}
+            QPushButton#AigisHistoryDeleteBtn {{ background-color: transparent; color: {u['danger']};
+                border: 1px solid {u['danger']}; border-radius: 8px; padding: 5px 12px; font-weight: 600; }}
+            QPushButton#AigisHistoryDeleteBtn:hover {{ background-color: {u['danger']}; color: #FFFFFF; }}
+            QPushButton#AigisHistoryDeleteBtn:disabled {{ color: {u['muted']}; border-color: {u['border']}; }}
+            QPushButton#AigisHistoryOpenBtn {{ background-color: {u['accent']}; color: #FFFFFF;
+                border: none; border-radius: 8px; padding: 6px 16px; font-weight: 600; }}
+            QPushButton#AigisHistoryOpenBtn:hover {{ background-color: {u['accent_hover']}; }}
+            QPushButton#AigisHistoryOpenBtn:disabled {{ background-color: {u['border']}; color: {u['muted']}; }}
+            """
         )
 
     def _reload_sessions(self) -> None:

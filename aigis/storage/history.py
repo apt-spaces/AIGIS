@@ -95,3 +95,42 @@ class HistoryStore:
             conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             conn.commit()
+
+    def build_handoff_context(
+        self,
+        session_id: str,
+        max_messages: int = 20,
+        max_chars: int = 8000,
+    ) -> str:
+        """Format recent conversation turns from *session_id* for cross-service handoff."""
+        if not session_id:
+            return ""
+        rows = self.get_messages(session_id)
+        turns = [
+            r
+            for r in rows
+            if (r.get("role") or "").lower() in ("user", "assistant")
+            and (r.get("content") or "").strip()
+        ]
+        if not turns:
+            return ""
+
+        selected: list[str] = []
+        used_chars = 0
+        for row in reversed(turns[-max(1, max_messages) :]):
+            role = "User" if row["role"].lower() == "user" else "Assistant"
+            text = (row.get("content") or "").strip()
+            if len(text) > 1200:
+                text = text[:1200].rstrip() + "..."
+            line = f"{role}: {text}"
+            if selected and used_chars + len(line) + 1 > max_chars:
+                break
+            selected.append(line)
+            used_chars += len(line) + 1
+
+        selected.reverse()
+        omitted = len(turns) - len(selected)
+        header = ["[Context Handoff from previous conversation]"]
+        if omitted > 0:
+            header.append(f"(Earlier messages omitted: {omitted})")
+        return "\n".join(header + selected)

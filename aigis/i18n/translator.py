@@ -82,7 +82,11 @@ class JsonTranslator(QTranslator):
             with open(self._path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
             if isinstance(data, dict):
-                self._map = {str(k): str(v) for k, v in data.items()}
+                self._map = {
+                    str(k): str(v)
+                    for k, v in data.items()
+                    if v is not None and str(v).strip() != ""
+                }
 
     def translate(
         self,
@@ -90,5 +94,10 @@ class JsonTranslator(QTranslator):
         source_text: str,
         _disambiguation: Optional[str] = None,
         _n: int = -1,
-    ) -> str:
-        return self._map.get(source_text, "")
+    ) -> Optional[str]:
+        if not source_text:
+            return None
+        val = self._map.get(source_text)
+        if not val:
+            return None
+        return val

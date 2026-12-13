@@ -17,6 +17,7 @@ AIGIS memiliki puluhan *tool* yang bekerja langsung di dalam QGIS. Anda cukup me
 | Buat *temporary scratch layer* baru | Bisa Undo | *"Buatkan temporary layer LineString UTM Zone 50N dengan field nama"* |
 | Tambah / hitung / ubah field | Bisa Undo / Konfirmasi | *"Tambah field luas_ha bertipe double lalu hitung luasnya"* |
 | Ubah nama, CRS, atau visibilitas layer | Bisa Undo | *"Ubah nama layer menjadi Jalan_Utama dan sembunyikan sementara"* |
+| Catat preferensi pengguna ke `memory.md` (`update_user_memory`) | Otomatis | *"Ingat bahwa saya selalu memakai CRS EPSG:32749 untuk proyek di area ini"* |
 | Hapus layer atau hapus field | Butuh Konfirmasi | *"Hapus layer sementara yang barusan dibuat"* |
 
 ---

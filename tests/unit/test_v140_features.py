@@ -244,9 +244,9 @@ class V140FeaturesTests(unittest.TestCase):
             dlg = SettingsDialog()
             try:
                 tab_names = [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())]
-                self.assertEqual(tab_names, ["General", "CLI", "API-Key", "Help"])
+                self.assertEqual(tab_names, ["General", "CLI", "API-Key", "Users", "Help"])
                 self.assertGreaterEqual(len(dlg.help_buttons), 13)
-                self.assertIn("ollama", dlg.help_browser.toHtml().lower())
+                self.assertIn("ollama", dlg.help_plain_text().lower())
 
                 # Test live language switch -> Indonesian
                 idx_id = dlg.lang_combo.findData("id")
@@ -254,7 +254,8 @@ class V140FeaturesTests(unittest.TestCase):
                 dlg.lang_combo.setCurrentIndex(idx_id)
                 QApplication.processEvents()
                 self.assertEqual(dlg.tabs.tabText(0), "Umum")
-                self.assertEqual(dlg.tabs.tabText(3), "Bantuan")
+                self.assertEqual(dlg.tabs.tabText(3), "Pengguna")
+                self.assertEqual(dlg.tabs.tabText(4), "Bantuan")
 
                 # Test anti-forgot API key saving on OK without pressing Save Key
                 dlg.radio_byok.setChecked(True)
@@ -277,9 +278,9 @@ class V140FeaturesTests(unittest.TestCase):
                 dock.input.placeholderText(),
                 "Ask AIGIS anything about your map...",
             )
-            self.assertEqual(dock.input.height(), 30)
+            self.assertEqual(dock.input.height(), 34)
 
-            # Long single-paragraph wrapped text must grow height above 30px
+            # Long single-paragraph wrapped text must grow height above 34px
             dock.resize(320, 600)
             dock.input.setPlainText(
                 "Ini adalah kalimat pengujian yang cukup panjang agar otomatis terlipat ke beberapa baris di dalam kotak input AIGIS"

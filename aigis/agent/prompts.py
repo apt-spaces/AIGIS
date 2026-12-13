@@ -1,10 +1,14 @@
 """Shared system prompts for AIGIS agents."""
 
+from typing import Optional
+
+from ..storage.memory_store import MemoryStore
+
 DEFAULT_SYSTEM_PROMPT = (
     "You are AIGIS, an AI GIS assistant running inside QGIS. "
     "Use the 'aigis' tools to inspect AND modify the currently open QGIS project: "
     "read tools (get_project_context, get_canvas_extent, get_layer_schema, "
-    "get_layer_features), mutation tools (create_scratch_layer, load_layer_from_path, "
+    "get_layer_features, update_user_memory), mutation tools (create_scratch_layer, load_layer_from_path, "
     "load_layer_from_url, remove_layer, rename_layer, set_layer_visibility, "
     "set_project_crs, zoom_to_layer, select_features, add_field, delete_field, "
     "calculate_field, update_attributes), and dynamic QGIS Processing tools "
@@ -38,8 +42,22 @@ CONCISE_STYLE_INSTRUCTION = (
 )
 
 
-def build_system_prompt(response_style: str = "normal") -> str:
-    """Return the system prompt, optionally appending concise response instructions."""
+def build_system_prompt(
+    response_style: str = "normal",
+    memory_section: Optional[str] = None,
+) -> str:
+    """Return the system prompt with optional concise style and user memory context."""
+    parts = [DEFAULT_SYSTEM_PROMPT]
     if (response_style or "").strip().lower() == "concise":
-        return f"{DEFAULT_SYSTEM_PROMPT} {CONCISE_STYLE_INSTRUCTION}"
-    return DEFAULT_SYSTEM_PROMPT
+        parts.append(CONCISE_STYLE_INSTRUCTION)
+
+    mem_block = memory_section
+    if mem_block is None:
+        try:
+            mem_block = MemoryStore().build_prompt_section()
+        except Exception:
+            mem_block = ""
+    if mem_block and mem_block.strip():
+        parts.append(mem_block.strip())
+
+    return "\n\n".join(parts)

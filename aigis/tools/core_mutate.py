@@ -83,19 +83,14 @@ def _make_qgs_field(
 
 
 def _aigis_data_dir() -> str:
-    """Return a writable data directory for copied/downloaded files."""
-    proj_file = QgsProject.instance().fileName()
-    if proj_file:
-        proj_dir = os.path.dirname(proj_file)
-        if os.path.isdir(proj_dir):
-            data_dir = os.path.join(proj_dir, "aigis_data")
-            os.makedirs(data_dir, exist_ok=True)
-            return data_dir
-    return tempfile.mkdtemp(prefix="aigis_data_")
+    """Return a writable temporary directory under the system temp folder."""
+    data_dir = os.path.join(tempfile.gettempdir(), "aigis_tmp")
+    os.makedirs(data_dir, exist_ok=True)
+    return data_dir
 
 
 def _copy_to_aigis_data(src_path: str) -> str:
-    """Copy a local geospatial file (and shapefile sidecars) to aigis_data."""
+    """Copy a local geospatial file (and shapefile sidecars) to the AIGIS temp folder."""
     if not os.path.isfile(src_path):
         raise ToolError(f"File not found: {src_path}")
 
@@ -145,7 +140,7 @@ def _load_file_layer(path: str, name: Optional[str] = None):
 def copy_and_load_file(
     src_path: str, journal: TaskJournal, name: Optional[str] = None
 ) -> dict:
-    """Copy a local file into aigis_data, load it as a layer, and record Undo."""
+    """Copy a local file into the AIGIS temp folder, load it as a layer, and record Undo."""
     dest_path = _copy_to_aigis_data(src_path)
     layer = _load_file_layer(dest_path, name=name)
     layer_id = layer.id()
@@ -753,7 +748,7 @@ def register_core_mutate_tools(
     registry.register(
         ToolSpec(
             name="load_layer_from_path",
-            description="Copy a local geospatial file to aigis_data and load it as a QGIS layer.",
+            description="Copy a local geospatial file to the AIGIS temp folder and load it as a QGIS layer.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -772,7 +767,7 @@ def register_core_mutate_tools(
             name="load_layer_from_url",
             description=(
                 "Load a geospatial dataset from a URL (streams COG/GeoTIFF via "
-                "/vsicurl/ or downloads other formats to aigis_data)."
+                "/vsicurl/ or downloads other formats to the AIGIS temp folder)."
             ),
             input_schema={
                 "type": "object",

@@ -1,6 +1,5 @@
 """Core plugin lifecycle management for AIGIS."""
 
-import logging
 import os
 from qgis.PyQt.QtCore import QCoreApplication, Qt
 from qgis.PyQt.QtGui import QIcon
@@ -17,16 +16,19 @@ from .i18n import JsonTranslator, resolve_language
 from .plugins3p import register_plugin3p_tools
 from .scripting import register_scripting_tools
 from .storage.history import HistoryStore
+from .storage.memory_store import MemoryStore
 from .storage.settings import load_config
 from .tools.core_mutate import register_core_mutate_tools
 from .tools.core_read import register_core_read_tools
 from .tools.executor import ToolExecutor
 from .tools.journal import TaskJournal
+from .tools.memory_tools import register_memory_tools
 from .tools.processing_tools import register_processing_tools
 from .tools.registry import ToolRegistry
 from .ui.dock import AigisDock
 from .ui.history_dialog import HistoryDialog
 from .ui.icons import brand_icon
+from .ui.layout_dock import AigisLayoutDock, describe_layout_context
 from .ui.settings_dialog import SettingsDialog
 from .utils.log import log
 
@@ -46,6 +48,7 @@ class AigisPlugin:
         self.backend = None
         self.history_store = None
         self.translator = None
+        self._designer_hosts: list[dict] = []
         self.plugin_dir = os.path.dirname(__file__)
 
     def tr(self, message: str) -> str:
@@ -96,6 +99,12 @@ class AigisPlugin:
 
     def _open_settings(self) -> None:
         old_cfg = load_config()
+        mem_store = MemoryStore()
+        old_user = mem_store.active_user()
+        old_user_slug = old_user["slug"] if old_user else ""
+        old_mem_text = mem_store.read_memory()
+        old_auto_learn = mem_store.auto_learn_enabled()
+
         url = self.mcp_server.url if self.mcp_server else ""
         conn_path = self.mcp_server.connection_file_path if self.mcp_server else ""
         dlg = SettingsDialog(
@@ -106,15 +115,41 @@ class AigisPlugin:
         if dlg.exec():
             new_cfg = load_config()
             self._sync_translator()
+            new_user = mem_store.active_user()
+            new_user_slug = new_user["slug"] if new_user else ""
+            new_mem_text = mem_store.read_memory()
+            new_auto_learn = mem_store.auto_learn_enabled()
+
             if self._backend_signature(old_cfg) != self._backend_signature(new_cfg):
                 if self.backend is not None:
                     self.backend.stop()
                 self.backend = self._create_backend()
                 if self.dock is not None:
                     self.dock.set_backend(self.backend)
+                    service_changed = (
+                        old_cfg.backend != new_cfg.backend
+                        or old_cfg.acp_preset != new_cfg.acp_preset
+                        or old_cfg.byok_provider != new_cfg.byok_provider
+                        or old_cfg.byok_base_url != new_cfg.byok_base_url
+                    )
+                    self.dock.apply_history_handoff(announce=service_changed)
+            elif (
+                old_user_slug != new_user_slug
+                or old_mem_text != new_mem_text
+                or old_auto_learn != new_auto_learn
+            ):
+                if self.backend is not None and hasattr(
+                    self.backend, "refresh_system_prompt"
+                ):
+                    self.backend.refresh_system_prompt()
             if self.dock is not None:
                 self.dock.retranslate_ui()
                 self.dock.apply_theme()
+            for entry in self._designer_hosts:
+                host = entry.get("host")
+                if host is not None:
+                    host.retranslate_ui()
+                    host.apply_theme()
 
     def _open_history(self) -> None:
         if self.history_store is None:
@@ -123,6 +158,174 @@ class AigisPlugin:
         if dlg.exec() and dlg.selected_session_id and self.dock is not None:
             self.dock.load_history_session(dlg.selected_session_id)
 
+    def _active_layer(self):
+        try:
+            return self.iface.activeLayer()
+        except Exception:
+            return None
+
+    def _toggle_dock(self, checked: bool = False) -> None:
+        if self.dock is None:
+            return
+        if checked:
+            self.dock.show()
+            self.dock.raise_()
+        else:
+            self.dock.hide()
+
+    def _on_dock_visibility_changed(self, visible: bool) -> None:
+        if self.action is None:
+            return
+        self.action.blockSignals(True)
+        self.action.setChecked(bool(visible))
+        self.action.blockSignals(False)
+
+    def _on_designer_opened(self, designer) -> None:
+        if designer is None or self.dock is None:
+            return
+        for existing in self._designer_hosts:
+            if existing.get("designer") is designer:
+                return
+            try:
+                if existing.get("designer").window() is designer.window():
+                    return
+            except Exception:
+                pass
+
+        try:
+            win = designer.window()
+        except Exception:
+            win = self.iface.mainWindow()
+
+        action = QAction(brand_icon(), self.tr("AIGIS"), win)
+        action.setCheckable(True)
+        toolbar = None
+        try:
+            toolbar = designer.layoutToolbar()
+            if toolbar is not None:
+                toolbar.addAction(action)
+        except Exception:
+            toolbar = None
+
+        host = AigisLayoutDock(win)
+        host.set_drop_handler(self.dock.stage_attachment)
+        try:
+            designer.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, host)
+        except Exception:
+            pass
+        host.hide()
+
+        def _on_action_triggered(checked: bool = False, h=host, d=designer) -> None:
+            if self.dock is None:
+                return
+            if checked:
+                h.show()
+                h.raise_()
+                self.dock.borrow_container_to(
+                    h, lambda ds=d: describe_layout_context(ds)
+                )
+            else:
+                h.close()
+
+        def _on_host_closed(h=host, act=action) -> None:
+            if self.dock is not None and self.dock._borrower is h:
+                self.dock.reclaim_container()
+            act.blockSignals(True)
+            act.setChecked(False)
+            act.blockSignals(False)
+
+        def _on_bring_here(h=host, d=designer, act=action) -> None:
+            if self.dock is None:
+                return
+            h.show()
+            h.raise_()
+            self.dock.borrow_container_to(
+                h, lambda ds=d: describe_layout_context(ds)
+            )
+            act.blockSignals(True)
+            act.setChecked(True)
+            act.blockSignals(False)
+
+        def _on_host_visibility_changed(visible: bool, act=action) -> None:
+            act.blockSignals(True)
+            act.setChecked(bool(visible))
+            act.blockSignals(False)
+
+        action.triggered.connect(_on_action_triggered)
+        host.closed.connect(_on_host_closed)
+        host.bringHereRequested.connect(_on_bring_here)
+        host.visibilityChanged.connect(_on_host_visibility_changed)
+
+        self._designer_hosts.append(
+            {
+                "designer": designer,
+                "action": action,
+                "host": host,
+                "toolbar": toolbar,
+            }
+        )
+
+    def _cleanup_designer_entry(self, entry: dict) -> None:
+        designer = entry.get("designer")
+        action = entry.get("action")
+        host = entry.get("host")
+        toolbar = entry.get("toolbar")
+
+        if self.dock is not None and host is not None and self.dock._borrower is host:
+            self.dock.reclaim_container()
+
+        if toolbar is not None and action is not None:
+            try:
+                toolbar.removeAction(action)
+            except Exception:
+                pass
+        elif designer is not None and action is not None:
+            try:
+                tb = designer.layoutToolbar()
+                if tb is not None:
+                    tb.removeAction(action)
+            except Exception:
+                pass
+
+        if host is not None:
+            if designer is not None:
+                try:
+                    designer.removeDockWidget(host)
+                except Exception:
+                    pass
+            try:
+                host.deleteLater()
+            except Exception:
+                pass
+
+        if action is not None:
+            try:
+                action.deleteLater()
+            except Exception:
+                pass
+
+    def _on_designer_will_be_closed(self, designer) -> None:
+        remaining: list[dict] = []
+        target_win = None
+        try:
+            target_win = designer.window()
+        except Exception:
+            target_win = None
+
+        for entry in self._designer_hosts:
+            d = entry.get("designer")
+            same = d is designer
+            if not same and target_win is not None:
+                try:
+                    same = d.window() is target_win
+                except Exception:
+                    same = False
+            if same:
+                self._cleanup_designer_entry(entry)
+            else:
+                remaining.append(entry)
+        self._designer_hosts = remaining
+
     def initGui(self):
         """Register toolbar icon, plugin menu entry, MCP/ACP/BYOK bridges, and dock."""
         self._sync_translator()
@@ -130,6 +333,7 @@ class AigisPlugin:
         self.registry = ToolRegistry()
         self.journal = TaskJournal()
         register_core_read_tools(self.registry, self.iface)
+        register_memory_tools(self.registry)
         register_core_mutate_tools(self.registry, self.iface, self.journal)
         self.processing_controller = register_processing_tools(
             self.registry, self.iface, self.journal
@@ -159,17 +363,12 @@ class AigisPlugin:
             self.iface.mainWindow(),
         )
         self.action.setCheckable(True)
-        self.action.setShortcut("Ctrl+Alt+G")
-        self.action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
 
         self.iface.addToolBarIcon(self.action)
         self.iface.addPluginToMenu(self.tr("&AIGIS"), self.action)
-        try:
-            self.iface.registerMainWindowAction(self.action, "Ctrl+Alt+G")
-        except Exception as exc:
-            logging.getLogger(__name__).debug("Shortcut registration skipped: %s", exc)
 
         self.dock = AigisDock(self.iface.mainWindow())
+        self.dock.set_active_layer_provider(self._active_layer)
         self.dock.attach_backend(
             self.backend,
             self.executor,
@@ -189,13 +388,43 @@ class AigisPlugin:
         )
         self.dock.hide()
 
-        self.action.toggled.connect(self.dock.setVisible)
-        self.dock.visibilityChanged.connect(self.action.setChecked)
+        self.action.triggered.connect(self._toggle_dock)
+        self.dock.visibilityChanged.connect(self._on_dock_visibility_changed)
+
+        try:
+            self.iface.layoutDesignerOpened.connect(self._on_designer_opened)
+            self.iface.layoutDesignerWillBeClosed.connect(
+                self._on_designer_will_be_closed
+            )
+        except Exception:
+            pass
+        try:
+            existing_designers = self.iface.openLayoutDesigners()
+            if isinstance(existing_designers, (list, tuple)):
+                for designer in existing_designers:
+                    self._on_designer_opened(designer)
+        except Exception:
+            pass
 
         log("AIGIS loaded")
 
     def unload(self):
         """Stop bridges and remove menu entry, toolbar icon, and dock widget."""
+        try:
+            self.iface.layoutDesignerOpened.disconnect(self._on_designer_opened)
+        except Exception:
+            pass
+        try:
+            self.iface.layoutDesignerWillBeClosed.disconnect(
+                self._on_designer_will_be_closed
+            )
+        except Exception:
+            pass
+
+        for entry in list(self._designer_hosts):
+            self._cleanup_designer_entry(entry)
+        self._designer_hosts.clear()
+
         if self.backend is not None:
             self.backend.stop()
             self.backend = None
@@ -212,9 +441,9 @@ class AigisPlugin:
 
         if self.action is not None:
             try:
-                self.iface.unregisterMainWindowAction(self.action)
-            except Exception as exc:
-                logging.getLogger(__name__).debug("Shortcut unregister skipped: %s", exc)
+                self.action.triggered.disconnect(self._toggle_dock)
+            except (RuntimeError, TypeError):
+                pass
             self.iface.removePluginMenu(self.tr("&AIGIS"), self.action)
             self.iface.removeToolBarIcon(self.action)
             self.action = None
@@ -226,6 +455,10 @@ class AigisPlugin:
             self.translator = None
 
         if self.dock is not None:
+            try:
+                self.dock.visibilityChanged.disconnect(self._on_dock_visibility_changed)
+            except (RuntimeError, TypeError):
+                pass
             self.iface.removeDockWidget(self.dock)
             self.dock.deleteLater()
             self.dock = None

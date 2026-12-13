@@ -52,7 +52,7 @@ class V13FinalTests(unittest.TestCase):
             dock = AigisDock()
             dock._history = store
             try:
-                self.assertEqual(dock.input.height(), 30)
+                self.assertEqual(dock.input.height(), 34)
                 self.assertTrue(dock.jump_bottom_button.isHidden())
                 self.assertFalse(hasattr(dock, "mini_cancel_button"))
 

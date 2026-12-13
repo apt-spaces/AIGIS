@@ -31,6 +31,8 @@ class PermissionCard(QFrame):
         super().__init__(parent)
         self._rpc_id = rpc_id
         self._options = options
+        self._raw_display_title = title
+        self._decided_status = ""
 
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setFrameShadow(QFrame.Shadow.Plain)
@@ -48,6 +50,7 @@ class PermissionCard(QFrame):
         if len(title) > 120 and not detail:
             display_title = title[:119] + "…"
             effective_detail = title
+        self._raw_display_title = display_title
 
         self.prompt_label = QLabel(
             self.tr("Permission requested: {0}").format(display_title), self
@@ -120,12 +123,24 @@ class PermissionCard(QFrame):
             f"QPushButton:disabled {{ color: {u['muted']}; }}"
         )
 
+    def retranslate_ui(self) -> None:
+        """Refresh translated label and button texts on language change."""
+        base = self.tr("Permission requested: {0}").format(self._raw_display_title)
+        if self._decided_status:
+            self.prompt_label.setText(f"{base} — {self.tr(self._decided_status)}")
+        else:
+            self.prompt_label.setText(base)
+        self.reject_button.setText(self.tr("Reject"))
+        self.approve_button.setText(self.tr("Approve"))
+
     def _on_approve(self) -> None:
+        self._decided_status = "Approved"
         self._lock(self.tr("Approved"))
         opt_id = select_permission_option(self._options, allow=True)
         self.decided.emit(self._rpc_id, opt_id)
 
     def _on_reject(self) -> None:
+        self._decided_status = "Rejected"
         self._lock(self.tr("Rejected"))
         opt_id = select_permission_option(self._options, allow=False)
         self.decided.emit(self._rpc_id, opt_id)

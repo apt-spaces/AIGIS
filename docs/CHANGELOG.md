@@ -1,5 +1,27 @@
 # Riwayat Perubahan (Changelog) AIGIS
 
+## v1.5.0 (2026-12-13)
+- **Perbaikan Kritis Panel, Shortcut, & Direktori Sementara:**
+  - Memutus loop sinyal `toggled` / `visibilityChanged` di `aigis/plugin.py` agar panel AIGIS tidak lagi menghilang permanen saat digabungkan ke tab bersama *Browser* atau *Processing Toolbox*.
+  - Menghapus pintasan `Ctrl+Alt+G` yang sering bentrok di QGIS sehingga menu *Plugins → AIGIS* tampil bersih.
+  - Memindahkan `_aigis_data_dir()` ke direktori temporary sistem (`aigis_tmp`) sehingga folder proyek pengguna tidak lagi terisi folder tambahan.
+- **Perbaikan Bahasa (13 Bahasa Penuh) & Total Dark/Light Theme:**
+  - Memperbaiki `JsonTranslator.translate()` agar mengembalikan `None` (bukan string kosong) saat kunci tidak ditemukan, sehingga tombol standar Qt (`OK` / `Cancel`) dan radio button tidak pernah tampil kosong.
+  - Melengkapi seluruh terjemahan UI untuk 13 bahasa, memperbarui teks `Welcome Card` dan `PermissionCard` saat bahasa diganti, serta menaikkan tinggi dasar kotak input menjadi `34 px` agar placeholder bahasa panjang seperti Prancis dan Melayu tidak terpotong.
+  - Menyatukan tema Dark dan Light melalui `dialog_stylesheet()` di `SettingsDialog`, `HistoryDialog`, `ImagePreviewDialog`, popup petunjuk `?`, dan tombol `?` bulat `20×20 px`.
+- **Fitur Baru UI & Alur Kerja QGIS:**
+  - Mengubah tab **Help** di Settings menjadi 8 topik akordion yang tertutup secara bawaan dan terlokalisasi penuh.
+  - Menambahkan autocomplete `@mention` layer di kotak chat dengan penanda layer aktif dan jumlah fitur terseleksi.
+  - Menambahkan ikon **Report a Bug** di bar header panel dengan opsi **Open GitHub Issue** dan **Copy Debug Info** yang disanitasi dari API key, token, dan path pribadi.
+  - Mengintegrasikan ikon toolbar dan dock AIGIS langsung ke jendela **Print Layout Designer** dengan berbagi satu backend/riwayat yang sama serta menyisipkan konteks nama layout dan Atlas aktif.
+  - Menjadikan chip lampiran gambar dan thumbnail gambar di gelembung chat dapat diklik untuk membuka dialog pratinjau ukuran penuh.
+- **Profil Multi-User & Memori Pribadi (`memory.md`):**
+  - Menambahkan tab **Users** di Settings untuk mengelola profil pengguna (`Add User`, `Switch User`, `Delete User`) dan menyunting `memory.md` di folder pengaturan QGIS (terpisah dari riwayat chat).
+  - Menyuntikkan `memory.md` ke system prompt backend ACP dan BYOK serta menambahkan tool `update_user_memory` agar AIGIS mencatat preferensi kerja jangka panjang pengguna secara otomatis.
+- **Indikator Context Window & Context Handoff Antar-Service:**
+  - Menampilkan indikator pemakaian context window di bagian bawah panel chat (peringatan kuning di atas 70%, merah di atas 90%) lengkap dengan tombol **Compact** dan pembaruan kapasitas otomatis saat berganti model atau service.
+  - Meneruskan ringkasan konteks percakapan aktif dari `HistoryStore` ketika pengguna berpindah backend AI di tengah sesi.
+
 ## v1.4.1 (2026-12-06)
 - Memperbaiki kompatibilitas Qt6 di `raster_styles.py` dan menghapus flag `supportsQt6` yang usang di `metadata.txt`.
 - Mengganti parser XML OWS ke `QDomDocument` bawaan Qt serta memperketat validasi skema URL HTTP/HTTPS dan nama tabel cadangan SQL.

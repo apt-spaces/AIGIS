@@ -4,7 +4,7 @@
 
 ## 1. Plugin AIGIS Tidak Muncul di Menu Plugins QGIS
 - Pastikan plugin sudah diaktifkan di *Plugins → Manage and Install Plugins → Installed* (centang **AIGIS**).
-- Pastikan `scripts\deploy.ps1` menautkan plugin ke profil QGIS yang sedang Anda pakai (misalnya profil `APTANA`). Cek di QGIS lewat *Settings → User Profiles → Open Active Profile Folder*, lalu pastikan folder `python\plugins\aigis` ada di sana.
+- Pastikan `scripts\deploy.ps1` menautkan plugin ke profil QGIS yang sedang Anda pakai (misalnya profil `default`). Cek di QGIS lewat *Settings → User Profiles → Open Active Profile Folder*, lalu pastikan folder `python\plugins\aigis` ada di sana.
 
 ---
 

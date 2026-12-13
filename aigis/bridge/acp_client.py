@@ -26,6 +26,7 @@ READ_ONLY_AIGIS_TOOLS = frozenset(
         "get_canvas_extent",
         "get_layer_schema",
         "get_layer_features",
+        "update_user_memory",
     }
 )
 
@@ -305,6 +306,9 @@ class AcpClient(QObject):
     permissionRequested = pyqtSignal(object, str, list)
     promptFinished = pyqtSignal(str)
     errorOccurred = pyqtSignal(str)
+    usageUpdated = pyqtSignal(int, int)
+    contextUsageUpdated = pyqtSignal(int, bool)
+    contextCompacted = pyqtSignal()
     modelsUpdated = pyqtSignal(list, str)
 
     def __init__(
@@ -336,6 +340,9 @@ class AcpClient(QObject):
         self._pending_model_fallback: Optional[str] = None
         self._tool_titles_by_id: dict[str, str] = {}
         self._ignored_tool_ids: set[str] = set()
+        self._handoff_context: str = ""
+        self._est_chars: int = 0
+        self._has_real_usage: bool = False
 
     @property
     def status(self) -> str:
@@ -452,11 +459,38 @@ class AcpClient(QObject):
         self._session_id = None
         self._tool_titles_by_id.clear()
         self._ignored_tool_ids.clear()
+        self._est_chars = 0
+        self._has_real_usage = False
+        self.contextUsageUpdated.emit(0, True)
         if not self.is_running:
             self.start(self._cwd, self._mcp_servers)
             return
         self._set_status("connecting")
         self._send_session_new()
+
+    def set_handoff_context(self, context: str) -> None:
+        """Store opening conversation handoff context for the next ACP prompt."""
+        cleaned = (context or "").strip()
+        self._handoff_context = cleaned
+        if cleaned:
+            self._est_chars = max(self._est_chars, len(cleaned))
+            self.contextUsageUpdated.emit(max(1, self._est_chars // 4), True)
+
+    def compact_context(self, summary_context: str = "") -> bool:
+        """Reset the ACP session and carry forward a compact summary of the chat."""
+        summary = (summary_context or "").strip()
+        if self.is_running:
+            self.new_session(self._cwd, self._mcp_servers)
+        else:
+            self._est_chars = 0
+            self._has_real_usage = False
+        self._handoff_context = summary
+        self._est_chars = len(summary)
+        self.contextCompacted.emit()
+        self.contextUsageUpdated.emit(
+            max(1, self._est_chars // 4) if self._est_chars else 0, True
+        )
+        return True
 
     def send_prompt(
         self, text: str, images: Optional[list[dict]] = None
@@ -477,6 +511,15 @@ class AcpClient(QObject):
             self._prepend_system_prompt = False
             sys_prompt = build_system_prompt(load_config().response_style)
             prompt_text = f"{sys_prompt}\n\nUser request:\n{prompt_text}"
+
+        if self._handoff_context:
+            handoff = self._handoff_context
+            self._handoff_context = ""
+            prompt_text = f"{handoff}\n\nUser request:\n{prompt_text}"
+
+        self._est_chars += len(prompt_text)
+        if not self._has_real_usage:
+            self.contextUsageUpdated.emit(max(1, self._est_chars // 4), True)
 
         prompt_blocks: list[dict] = []
         image_paths: list[str] = []
@@ -572,6 +615,10 @@ class AcpClient(QObject):
                 proc.waitForFinished(1000)
         proc.deleteLater()
         self._set_status("disconnected")
+
+    def refresh_system_prompt(self) -> None:
+        """Mark the next ACP prompt to prepend refreshed style and user memory."""
+        self._prepend_system_prompt = True
 
     def _send_session_new(self) -> None:
         params: dict = {
@@ -785,6 +832,16 @@ class AcpClient(QObject):
             elif method == "session/prompt":
                 self._pending_image_fallback = None
                 stop_reason = result.get("stopReason") or result.get("stop_reason") or "end_turn"
+                in_tok, out_tok, ctx_tok = self._extract_acp_usage(result)
+                if in_tok or out_tok:
+                    self._has_real_usage = True
+                    self.usageUpdated.emit(in_tok, out_tok)
+                    self.contextUsageUpdated.emit(ctx_tok or (in_tok + out_tok), False)
+                elif ctx_tok:
+                    self._has_real_usage = True
+                    self.contextUsageUpdated.emit(ctx_tok, False)
+                elif not self._has_real_usage and self._est_chars > 0:
+                    self.contextUsageUpdated.emit(max(1, self._est_chars // 4), True)
                 self._set_status("ready")
                 self.promptFinished.emit(str(stop_reason))
             return
@@ -798,11 +855,22 @@ class AcpClient(QObject):
             if kind == "agent_message_chunk":
                 text = self._extract_text(update)
                 if text:
+                    self._est_chars += len(text)
                     self.messageChunk.emit(text)
             elif kind == "agent_thought_chunk":
                 text = self._extract_text(update)
                 if text:
+                    self._est_chars += len(text)
                     self.thoughtChunk.emit(text)
+            elif kind in ("usage", "usage_update", "token_usage"):
+                in_tok, out_tok, ctx_tok = self._extract_acp_usage(update)
+                if in_tok or out_tok:
+                    self._has_real_usage = True
+                    self.usageUpdated.emit(in_tok, out_tok)
+                    self.contextUsageUpdated.emit(ctx_tok or (in_tok + out_tok), False)
+                elif ctx_tok:
+                    self._has_real_usage = True
+                    self.contextUsageUpdated.emit(ctx_tok, False)
             elif kind in ("tool_call", "tool_call_update"):
                 call_id = str(
                     update.get("toolCallId") or update.get("tool_call_id") or ""
@@ -863,6 +931,44 @@ class AcpClient(QObject):
                 self.respond_permission(rpc_id, opt_id)
                 return
             self.permissionRequested.emit(rpc_id, title, options)
+
+    @staticmethod
+    def _extract_acp_usage(payload: dict) -> tuple[int, int, int]:
+        """Extract (input_tokens, output_tokens, context_tokens) from ACP payloads if present."""
+        if not isinstance(payload, dict):
+            return 0, 0, 0
+        usage = (
+            payload.get("usage")
+            or payload.get("tokenUsage")
+            or payload.get("token_usage")
+            or payload
+        )
+        if not isinstance(usage, dict):
+            return 0, 0, 0
+        in_tok = int(
+            usage.get("inputTokens")
+            or usage.get("input_tokens")
+            or usage.get("promptTokens")
+            or usage.get("prompt_tokens")
+            or usage.get("input")
+            or 0
+        )
+        out_tok = int(
+            usage.get("outputTokens")
+            or usage.get("output_tokens")
+            or usage.get("completionTokens")
+            or usage.get("completion_tokens")
+            or usage.get("output")
+            or 0
+        )
+        ctx_tok = int(
+            usage.get("contextTokens")
+            or usage.get("context_tokens")
+            or usage.get("totalTokens")
+            or usage.get("total_tokens")
+            or 0
+        )
+        return in_tok, out_tok, ctx_tok
 
     @staticmethod
     def _extract_text(update: dict) -> str:

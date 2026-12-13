@@ -2,9 +2,9 @@
 name=AIGIS
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
-description=AI assistant inside QGIS for layers, Processing, SQL, cartography, and PyQGIS.
-about=AIGIS adds a chat sidebar inside QGIS that inspects projects, runs Processing algorithms, fetches basemaps and open data, queries GeoPackage/PostGIS, builds Print Layouts, and runs guarded PyQGIS scripts with 1-click Undo. Works with local Agent CLIs (Antigravity, Claude Code, Codex, GitHub Copilot), cloud API keys, or offline Ollama/LM Studio models.
-version=1.4.1
+description=Chat sidebar in QGIS for inspecting layers, running Processing tools, querying databases, styling maps, and building Print Layouts.
+about=AIGIS is built by APT.Spaces to bring AI workflows directly inside QGIS without subscriptions or locked vendors. From one dockable sidebar (and inside Print Layout Designer windows), you can inspect loaded layers with @mentions, run Processing algorithms, pull basemaps and OpenStreetMap data, query GeoPackage or PostGIS databases, style maps, export layouts, and keep personal CRS or naming preferences in per-user memory.md profiles. Connect through a signed-in local agent CLI (Antigravity, Claude Code, Codex, or GitHub Copilot), a direct API key (Gemini, OpenAI, Anthropic), or an offline model running on Ollama or LM Studio.
+version=1.5.0
 author=APT.Spaces
 email=faishalaptana.az@gmail.com
 homepage=https://github.com/apt-spaces/AIGIS
@@ -16,6 +16,7 @@ category=Plugins
 icon=icons/aigis.svg
 tags=ai,agent,llm,assistant,copilot,gis,cartography,processing,sql,mcp,automation
 changelog=
+  1.5.0 - Fixed tabbed dock disappearing and removed Ctrl+Alt+G; moved temp files to system temp; fixed blank Qt buttons and full Dark Theme across 13 languages; added 8-topic collapsible Help, @mention layer picker, Report a Bug diagnostics, Print Layout Designer dock integration, full-size image previews, multi-user memory.md profiles with automatic learning, and a dynamic context-window meter with Compact and cross-service context handoff.
   1.4.1 - Improved Qt6 compatibility, switched OWS XML parsing to Qt QDomDocument, hardened URL scheme checks and SQL backup queries, and resolved static security scan findings.
   1.4.0 - Simplified CLI presets (Antigravity, Claude Code, Codex, GitHub Copilot, Custom) with portable PATH detection, 4-tab Settings with inline help, clipboard image paste and file attachments in chat, quick permission pills, and grouped collapsible tool steps.
   1.3.3 - Official AIGIS logo and 21 custom SVG UI icons.

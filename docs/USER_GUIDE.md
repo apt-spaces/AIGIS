@@ -1,57 +1,57 @@
-# Panduan Pengguna AIGIS (v1.4.0)
+# Panduan Pengguna AIGIS (v1.5.0)
 
-**AIGIS** adalah plugin asisten AI untuk **QGIS 3.40–3.44+** (siap Qt6 / QGIS 4) untuk pemakaian pribadi dan pembelajaran, tanpa sistem payment atau subscription.
+**AIGIS** adalah plugin asisten AI untuk **QGIS 3.40–3.44+** (siap Qt5 & Qt6) yang dikembangkan oleh **APT.Spaces**. Anda bisa memakainya secara gratis tanpa langganan, baik lewat CLI agen lokal yang sudah login di komputer, API key sendiri, maupun model AI lokal yang berjalan offline.
 
 ---
 
-## 1. Instalasi & Membuka Panel
-- Jalankan `powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1` untuk menautkan folder `aigis/` ke profil QGIS aktif Anda (mis. `APTANA`).
+## 1. Pemasangan & Membuka Panel
+- **Lewat ZIP rilis:** Pasang `dist\aigis-1.5.0.zip` dari *Plugins → Manage and Install Plugins → Install from ZIP*.
+- **Lewat tautan pengembangan (Windows):** Jalankan `powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1` untuk menautkan folder `aigis/` ke profil QGIS aktif Anda.
 - Aktifkan **AIGIS** di *Plugins → Manage and Install Plugins → Installed*.
-- Klik ikon **AIGIS** di toolbar QGIS atau buka menu *Plugins → AIGIS* (atau tekan `Ctrl+Alt+G`).
+- Buka panel dengan mengklik ikon **AIGIS** di toolbar utama QGIS, menu *Plugins → AIGIS*, atau *View → Panels → AIGIS*. Panel tetap aman saat digabungkan ke tab bersama *Browser* atau *Processing Toolbox*.
 
 ---
 
-## 2. Mengenal Tampilan Panel (UI v1.4)
+## 2. Mengenal Tampilan Panel
 
 ### A. Bar Header Atas
-- **Status (`● Ready` / `◌ Thinking…`):** Menunjukkan kondisi koneksi agen AI. Arahkan kursor (*hover*) ke status untuk melihat nama model aktif dan jumlah aktivitas sesi.
-- **`↩` (Undo):** Membatalkan semua perubahan dalam satu perintah terakhir sekaligus (1-Click Undo). Jika ada aksi yang bisa dibatalkan, tombol menampilkan angka seperti `↩ 2`.
-- **`＋` (New Chat):** Memulai sesi percakapan baru yang bersih (daftar model tetap tersimpan).
-- **`◷` (History):** Membuka riwayat percakapan sebelumnya yang tersimpan otomatis.
-- **`↻` (Reconnect):** Menyambungkan ulang agen AI jika koneksi terputus.
-- **`⚙` (Settings):** Membuka jendela pengaturan.
+- **Status (`● Ready` / `◌ Thinking…`):** Menampilkan kondisi koneksi backend AI. Arahkan kursor ke label status untuk melihat model aktif dan ringkasan giliran/tool.
+- **Undo:** Membatalkan seluruh aksi yang bisa di-undo pada tugas terakhir (menampilkan jumlah langkah, misalnya `2`).
+- **New Chat:** Memulai sesi percakapan baru yang bersih tanpa menghapus daftar model yang tersimpan.
+- **History:** Membuka jendela riwayat percakapan yang tersimpan di SQLite, lengkap dengan pencarian, pratinjau pesan, dan hapus massal.
+- **Reconnect:** Menyambungkan ulang backend AI jika koneksi CLI terhenti.
+- **Report a Bug (ikon bug):** Membuka menu berisi dua pilihan: **Open GitHub Issue** (otomatis mengisi template isu dengan versi QGIS/OS/backend tanpa API key atau path pribadi) dan **Copy Debug Info** untuk menyalin info diagnostik aman ke clipboard.
+- **Settings:** Membuka jendela pengaturan 5 tab.
 
-### B. Kartu Sambutan & Tombol Cepat
-Saat chat baru dibuka, muncul kartu sambutan dengan 3 tombol contoh yang bisa langsung diklik (*Inspect loaded layers*, *Add Esri satellite basemap*, *Render map preview*).
+### B. Kartu Sambutan & Pratinjau Gambar
+Saat membuka chat baru, kartu sambutan menampilkan 3 tombol perintah cepat yang langsung berubah mengikuti bahasa antarmuka. Gambar yang ditempel atau dilampirkan bisa diklik (baik di chip lampiran maupun di dalam gelembung pesan) untuk melihat pratinjau ukuran penuh.
 
 ### C. Kotak Ketik (*Composer*)
-- **Kolom Input:** Ketik pertanyaan atau perintah. Kotak input otomatis membesar mengikuti jumlah baris yang terlipat hingga 5 baris sebelum memunculkan scrollbar. Tekan `Enter` atau `Ctrl+Enter` untuk mengirim, `Shift+Enter` untuk baris baru, dan `Esc` untuk menghentikan proses.
-- **Paste Screenshot (`Ctrl+V`) & Staging Lampiran (`📎`):** Tempel gambar langsung dari clipboard Windows atau pilih gambar/file geospasial (`.png`, `.jpg`, `.shp`, `.gpkg`, `.geojson`, `.tif`, `.csv`, `.kml`). Lampiran akan tampil sebagai chip pratinjau di atas kotak input dan baru dikirim saat Anda menekan **Send**.
-- **Dropdown Model & Pemilih Izin Cepat:** Ganti model aktif maupun tingkat izin eksekusi (**Request Review**, **Default**, **Auto**, **Turbo**) langsung dari bar bawah chat tanpa perlu membuka Settings.
-- **`Send ↑` / `■ Stop`:** Mengirim perintah atau membatalkan proses yang sedang berjalan.
-- **Bar Aktivitas Animasi:** Saat AI sedang menyambung atau berpikir, muncul indikator bergerak di atas kotak ketik agar terlihat jelas bahwa proses sedang berjalan.
+- **Autocomplete `@mention` Layer:** Ketik `@` di kotak ketik untuk memunculkan daftar layer yang sedang dimuat di QGIS, lengkap dengan penanda layer aktif dan jumlah fitur yang terseleksi. Gunakan tombol panah `Up`/`Down`, `Enter`/`Tab`, atau klik mouse untuk menyisipkannya.
+- **Tinggi Otomatis & Pintasan:** Kotak ketik otomatis menyesuaikan tinggi mengikuti teks maupun placeholder panjang. Tekan `Enter` untuk mengirim, `Shift+Enter` untuk baris baru, dan `Esc` untuk menghentikan respons yang sedang berjalan.
+- **Paste Screenshot (`Ctrl+V`) & Lampiran:** Tempel gambar dari clipboard atau seret file `.png`, `.jpg`, `.shp`, `.gpkg`, `.geojson`, `.tif`, `.csv`, maupun `.kml` ke panel sebelum mengirim. File sementara dan hasil unduhan disimpan di folder temp sistem (`aigis_tmp`) sehingga folder proyek `.qgz` Anda tetap bersih.
+- **Pemilih Model, Mode Izin, & Indikator Context Window:** Ganti model aktif dan pilih mode izin (**Review**, **Default**, **Auto**, **Turbo**) dari bar bawah kotak ketik. Di bagian bawah panel juga tampil indikator kapasitas context window (kuning di atas 70%, merah di atas 90%) beserta tombol **Compact**, dan ringkasan obrolan otomatis diteruskan bila Anda berpindah service AI di tengah sesi.
 
 ---
 
-## 3. Pengaturan (`⚙ Settings`)
+## 3. Pengaturan 5 Tab (`Settings`)
 
-Dialog pengaturan kini terdiri dari 4 tab (**General**, **CLI**, **API-Key**, dan **Help**) dengan tombol lingkaran **`?`** di samping setiap opsi untuk menampilkan fungsi, syarat di PC, dan contoh pengisian.
+Dialog pengaturan kini berisi 5 tab (**General**, **CLI**, **API-Key**, **Users**, dan **Help**) dengan tombol **`?`** bulat di sebelah tiap opsi serta dukungan tema **Light** dan **Dark** yang konsisten.
 
-### Tab General & CLI
-- **Local Agent CLI (Default, tanpa API key):** Mendukung preset **Antigravity**, **Claude Code**, **Codex**, **GitHub Copilot**, maupun **Custom**.
-- **Direct API Key / Local AI:** Memakai API key langsung (**Gemini**, **OpenAI**, **Anthropic**) atau server lokal **Ollama / LM Studio** (`openai_compatible`).
-- **UI Language & Theme:** Mendukung 13 bahasa dan tema **Follow QGIS**, **Light**, atau **Dark**. Mengganti bahasa langsung memperbarui label tab, bantuan `?`, dan panduan di tab **Help**.
-
----
-
-## 4. Online vs Offline (Ollama)
-- **Antigravity CLI (`agy`)** dan **API Key cloud** (Gemini, OpenAI, Anthropic) sama-sama membutuhkan koneksi internet karena model AI berjalan di server penyedia.
-- Jika ingin bekerja **100% offline** (tanpa internet dan tanpa membuat LLM sendiri):
-  1. Pasang aplikasi gratis seperti **Ollama** atau **LM Studio**.
-  2. Unduh model *open-source* yang sudah jadi (misalnya `qwen2.5` atau `llama3.1`).
-  3. Di **AIGIS Settings → General**, pilih **Direct API Key / Local AI** → tab **API-Key** → Provider `openai_compatible` → Base URL `http://localhost:11434/v1` → klik **Refresh models** → klik **OK**.
+- **General:** Pilih mode koneksi (**Local Agent CLI** atau **Direct API Key / Local AI**), **13 bahasa UI**, tema (**Follow QGIS**, **Light**, **Dark**), serta gaya respons (**Normal** atau **Concise / Caveman**).
+- **CLI:** Pilih preset **Antigravity**, **Claude Code**, **Codex**, **GitHub Copilot**, atau **Custom**. Biarkan kolom *Command* kosong agar AIGIS mendeteksi program secara otomatis lewat PATH sistem.
+- **API-Key:** Pilih **Gemini**, **OpenAI**, **Anthropic**, atau **openai_compatible** (untuk Ollama di `http://localhost:11434/v1` atau LM Studio di `http://localhost:1234/v1`). API key yang Anda ketik otomatis tersimpan saat menekan **OK**.
+- **Users (Multi-User & `memory.md`):** Buat, ganti, atau hapus profil pengguna beserta file `memory.md` pribadi di folder pengaturan QGIS (terpisah dari riwayat chat). Saat opsi belajar otomatis aktif, AIGIS mencatat preferensi permanen Anda seperti CRS bawaan, pola penamaan layer, atau gaya peta ke `memory.md` selama percakapan berjalan.
+- **Help:** Menampilkan 8 topik panduan yang dapat dibuka-tutup satu per satu dalam 13 bahasa.
 
 ---
 
-## 5. Keamanan & Kartu Konfirmasi
-Semua aksi berisiko tinggi (*hapus layer, hapus field, kalkulasi field, ubah data SQL, skrip PyQGIS, atau aksi plugin pihak ketiga*) **tidak akan dijalankan diam-diam**. AIGIS akan menampilkan kartu **Approve / Reject** berisi detail argumennya agar Anda bisa memeriksa dan menyetujui lebih dulu.
+## 4. Panel AIGIS di Jendela Print Layout Designer
+
+Saat Anda membuka jendela **Print Layout Designer**, ikon **AIGIS** ikut muncul di toolbar layout. Klik ikon tersebut untuk membuka panel AIGIS langsung di samping kanvas layout dengan berbagi backend dan riwayat percakapan yang sama. Setiap perintah yang dikirim dari jendela designer otomatis membawa konteks nama layout dan status **Atlas** yang sedang aktif.
+
+---
+
+## 5. Keamanan & Konfirmasi Aksi
+
+Aksi yang menghapus data, menulis ke database SQL, memicu menu plugin lain, atau menjalankan skrip PyQGIS selalu menampilkan kartu **Approve / Reject** berisi detail argumennya sebelum dijalankan (kecuali jika mode **Turbo** diaktifkan secara sadar).

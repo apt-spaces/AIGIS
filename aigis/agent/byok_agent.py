@@ -59,14 +59,16 @@ def compact_messages(
     messages: list[Message],
     adapter: LlmAdapter,
     model: str,
+    min_messages: int = 9,
+    keep_recent: int = 6,
 ) -> Optional[list[Message]]:
-    """Summarize older turns while preserving system prompt and >= 6 recent messages."""
-    if len(messages) <= 8:
+    """Summarize older turns while preserving system prompt and recent messages."""
+    if len(messages) < max(3, min_messages):
         return None
 
     sys_msg = messages[0] if messages[0].role == "system" else None
     start_idx = 1 if sys_msg is not None else 0
-    split_idx = max(start_idx + 1, len(messages) - 6)
+    split_idx = max(start_idx + 1, len(messages) - max(1, keep_recent))
 
     # Do not split in the middle of an assistant(tool_calls) -> tool sequence
     while split_idx > start_idx and messages[split_idx].role == "tool":
@@ -121,7 +123,9 @@ class _ByokWorker(QObject):
 
     chunkReady = pyqtSignal(str)
     usageUpdated = pyqtSignal(int, int)
+    contextUsageUpdated = pyqtSignal(int, bool)
     contextCompacted = pyqtSignal()
+    compactFinished = pyqtSignal(bool)
     modelsUpdated = pyqtSignal(list, str)
     requestTool = pyqtSignal(str, dict, object, dict)
     finished = pyqtSignal(str)
@@ -179,6 +183,7 @@ class _ByokWorker(QObject):
                 if compacted is not None:
                     messages[:] = compacted
                     self.contextCompacted.emit()
+                    self.contextUsageUpdated.emit(estimate_tokens(messages), True)
 
             for _step in range(max(1, max_steps)):
                 if self._cancelled:
@@ -201,6 +206,10 @@ class _ByokWorker(QObject):
                 out_tok = int((turn.usage or {}).get("output", 0))
                 if in_tok or out_tok:
                     self.usageUpdated.emit(in_tok, out_tok)
+                if in_tok > 0:
+                    self.contextUsageUpdated.emit(in_tok + out_tok, False)
+                else:
+                    self.contextUsageUpdated.emit(estimate_tokens(messages), True)
 
                 messages.append(
                     Message(
@@ -310,6 +319,29 @@ class _ByokWorker(QObject):
             self.errorOccurred.emit(f"BYOK agent error: {exc}")
             self.finished.emit("error")
 
+    @pyqtSlot(object, list, str)
+    def runCompact(
+        self,
+        adapter: LlmAdapter,
+        messages: list,
+        model: str,
+    ) -> None:
+        """Manually summarize older conversation turns on the worker thread."""
+        try:
+            compacted = compact_messages(
+                messages, adapter, model, min_messages=4, keep_recent=2
+            )
+            if compacted is not None:
+                messages[:] = compacted
+                self.contextCompacted.emit()
+                self.contextUsageUpdated.emit(estimate_tokens(messages), True)
+                self.compactFinished.emit(True)
+                return
+            self.compactFinished.emit(False)
+        except Exception as exc:
+            self.errorOccurred.emit(f"Context compaction error: {exc}")
+            self.compactFinished.emit(False)
+
 
 class ByokAgent(QObject):
     """In-process BYOK agent matching the AcpClient signal/method interface."""
@@ -323,11 +355,13 @@ class ByokAgent(QObject):
     promptFinished = pyqtSignal(str)
     errorOccurred = pyqtSignal(str)
     usageUpdated = pyqtSignal(int, int)
+    contextUsageUpdated = pyqtSignal(int, bool)
     contextCompacted = pyqtSignal()
     modelsUpdated = pyqtSignal(list, str)
 
     _startWorkerTurn = pyqtSignal(object, list, object, object, str, float, int, int)
     _startFetchModels = pyqtSignal(object, str, str)
+    _startCompact = pyqtSignal(object, list, str)
 
     def __init__(
         self,
@@ -355,6 +389,7 @@ class ByokAgent(QObject):
         self._thread: Optional[QThread] = None
         self._worker: Optional[_ByokWorker] = None
         self._busy = False
+        self._handoff_context = ""
 
     @staticmethod
     def _byok_system_prompt() -> str:
@@ -391,6 +426,9 @@ class ByokAgent(QObject):
         self._startFetchModels.connect(
             self._worker.fetchModels, Qt.ConnectionType.QueuedConnection
         )
+        self._startCompact.connect(
+            self._worker.runCompact, Qt.ConnectionType.QueuedConnection
+        )
         self._worker.modelsUpdated.connect(
             self._on_worker_models_fetched, Qt.ConnectionType.QueuedConnection
         )
@@ -400,8 +438,14 @@ class ByokAgent(QObject):
         self._worker.usageUpdated.connect(
             self.usageUpdated.emit, Qt.ConnectionType.QueuedConnection
         )
+        self._worker.contextUsageUpdated.connect(
+            self.contextUsageUpdated.emit, Qt.ConnectionType.QueuedConnection
+        )
         self._worker.contextCompacted.connect(
             self.contextCompacted.emit, Qt.ConnectionType.QueuedConnection
+        )
+        self._worker.compactFinished.connect(
+            self._on_compact_finished, Qt.ConnectionType.QueuedConnection
         )
         self._worker.requestTool.connect(
             self._dispatcher.dispatchTool, Qt.ConnectionType.QueuedConnection
@@ -490,13 +534,56 @@ class ByokAgent(QObject):
         self.connectedInfo.emit(f"BYOK • {cfg.byok_provider} • {target}")
         self.modelsUpdated.emit(list(self._available_models), target)
 
+    def refresh_system_prompt(self) -> None:
+        """Rebuild the leading system message with current style and user memory."""
+        prompt = self._byok_system_prompt()
+        if self._messages and self._messages[0].role == "system":
+            self._messages[0] = Message(role="system", content=prompt)
+        else:
+            self._messages.insert(0, Message(role="system", content=prompt))
+
+    def set_handoff_context(self, context: str) -> None:
+        """Inject prior conversation context for seamless cross-service handoff."""
+        cleaned = (context or "").strip()
+        self._handoff_context = cleaned
+        if not cleaned:
+            return
+        self._messages = [
+            m
+            for m in self._messages
+            if not (
+                m.role == "system"
+                and (m.content or "").startswith("[Context Handoff")
+            )
+        ]
+        insert_at = 1 if (self._messages and self._messages[0].role == "system") else 0
+        self._messages.insert(insert_at, Message(role="system", content=cleaned))
+        self.contextUsageUpdated.emit(estimate_tokens(self._messages), True)
+
+    def compact_context(self) -> bool:
+        """Compact older turns in the active BYOK conversation."""
+        if self._busy or self._adapter is None or not self._model:
+            return False
+        if len(self._messages) < 4:
+            return False
+        self._busy = True
+        self._set_status("busy")
+        self._startCompact.emit(self._adapter, self._messages, self._model)
+        return True
+
+    def _on_compact_finished(self, _ok: bool) -> None:
+        self._busy = False
+        self._set_status("ready")
+
     def new_session(
         self, cwd: str = "", mcp_servers: Optional[list[dict]] = None
     ) -> None:
         """Reset conversation history and active toolsets."""
         self.cancel_prompt()
+        self._handoff_context = ""
         self._active_toolsets = {"core", "processing"}
         self._messages = [Message(role="system", content=self._byok_system_prompt())]
+        self.contextUsageUpdated.emit(0, False)
         self.start(cwd, mcp_servers)
 
     def send_prompt(self, text: str, images: Optional[list[dict]] = None) -> None:

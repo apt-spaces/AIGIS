@@ -11,8 +11,8 @@ import time
 import uuid
 from typing import Callable, Optional
 
-from qgis.PyQt.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPoint, QSize, QTimer, Qt, pyqtSignal
-from qgis.PyQt.QtGui import QImage, QPixmap
+from qgis.PyQt.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPoint, QSize, QTimer, QUrl, Qt, pyqtSignal
+from qgis.PyQt.QtGui import QDesktopServices, QImage, QPixmap, QTextCursor
 from qgis.PyQt.QtWidgets import (
     QAction,
     QApplication,
@@ -21,6 +21,8 @@ from qgis.PyQt.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QPlainTextEdit,
     QPushButton,
@@ -29,9 +31,16 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from qgis.core import QgsProject
 from qgis.gui import QgsDockWidget
 
 from ..bridge.acp_client import READ_ONLY_AIGIS_TOOLS
+from ..storage.context_limits import (
+    context_usage_level,
+    format_token_count,
+    get_context_limit,
+    resolve_service_name,
+)
 from ..storage.settings import (
     load_cached_models,
     load_config,
@@ -40,8 +49,10 @@ from ..storage.settings import (
     set_permission_mode,
 )
 from ..tools.core_mutate import copy_and_load_file
+from .bug_report import build_issue_url, collect_debug_info
 from .icons import brand_pixmap, svg_icon
 from .image_card import ImagePreviewCard
+from .image_preview_dialog import ClickableLabel, ImagePreviewDialog
 from .message_card import MessageCard
 from .permission_card import PermissionCard
 from .step_card import StepCard, TurnStepsGroup
@@ -62,6 +73,51 @@ _CANCEL_NOTICE_RE = re.compile(
     r"^\s*(?:Info:\s*)?Operation cancelled(?: by user)?(?:[.!:]\s*)?",
     re.IGNORECASE,
 )
+
+
+_MENTION_TRIGGER_RE = re.compile(r"@([^\s@]*)$")
+_MENTION_TOKEN_RE = re.compile(r'@"([^"]+)"|@([^\s@]+)')
+
+
+def build_mention_candidates(
+    layers,
+    active_layer_id: Optional[str] = None,
+    query: str = "",
+) -> list[dict]:
+    """Return sorted layer mention entries matching *query*, active layer first."""
+    q = (query or "").strip().lower()
+    active_id = str(active_layer_id or "").strip()
+    out: list[dict] = []
+    for item in layers or ():
+        if isinstance(item, dict):
+            lid = str(item.get("id") or "")
+            name = str(item.get("name") or "")
+            selected = int(item.get("selected") or 0)
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            lid = str(item[0] or "")
+            name = str(item[1] or "")
+            selected = int(item[2]) if len(item) >= 3 else 0
+        else:
+            lid = str(item.id() if hasattr(item, "id") else "")
+            name = str(item.name() if hasattr(item, "name") else "")
+            try:
+                selected = int(item.selectedFeatureCount()) if hasattr(item, "selectedFeatureCount") else 0
+            except Exception:
+                selected = 0
+        if not name:
+            continue
+        if q and q not in name.lower():
+            continue
+        out.append(
+            {
+                "id": lid,
+                "name": name,
+                "active": bool(active_id and lid == active_id),
+                "selected": max(0, selected),
+            }
+        )
+    out.sort(key=lambda e: (not e["active"], e["name"].lower()))
+    return out
 
 
 def split_system_cancel_chunk(chunk: str) -> tuple[Optional[str], str]:
@@ -200,6 +256,8 @@ class AigisDock(QgsDockWidget):
         self._cwd_provider: Callable[[], str] = os.getcwd
         self._connected_info = ""
         self._token_usage = (0, 0)
+        self._context_tokens = 0
+        self._context_estimated = load_config().backend != "byok"
         self._turn_count = 0
         self._tool_count = 0
         self._activity_base = ""
@@ -216,6 +274,14 @@ class AigisDock(QgsDockWidget):
         self._current_assistant_card: Optional[MessageCard] = None
         self._current_steps_group: Optional[TurnStepsGroup] = None
         self._welcome_widget: Optional[QFrame] = None
+        self._welcome_title: Optional[QLabel] = None
+        self._welcome_sub: Optional[QLabel] = None
+        self._welcome_greeting_idx = 0
+        self._welcome_chips: list[tuple[QPushButton, int]] = []
+        self._last_error_text = ""
+        self._active_layer_provider: Callable[[], object] = lambda: None
+        self._borrower = None
+        self._context_provider: Optional[Callable[[], str]] = None
         self._steps_by_id: dict[str, StepCard] = {}
         self._acp_steps: dict[str, StepCard] = {}
         self._acp_titles_by_id: dict[str, str] = {}
@@ -227,6 +293,7 @@ class AigisDock(QgsDockWidget):
 
         container = QWidget(self)
         container.setObjectName("AigisDockContainer")
+        self._container = container
         root = QVBoxLayout(container)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -281,6 +348,13 @@ class AigisDock(QgsDockWidget):
         self.reconnect_button.setToolTip(self.tr("Reconnect"))
         self.reconnect_button.clicked.connect(self._on_reconnect)
         header_layout.addWidget(self.reconnect_button)
+
+        self.bug_button = QPushButton("", self.header_frame)
+        self.bug_button.setProperty("ghost", True)
+        self.bug_button.setIconSize(QSize(15, 15))
+        self.bug_button.setToolTip(self.tr("Report a bug"))
+        self.bug_button.clicked.connect(self._on_bug_clicked)
+        header_layout.addWidget(self.bug_button)
 
         self.settings_button = QPushButton("", self.header_frame)
         self.settings_button.setProperty("ghost", True)
@@ -399,7 +473,7 @@ class AigisDock(QgsDockWidget):
         self.input.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
-        self.input.setFixedHeight(30)
+        self.input.setFixedHeight(34)
         self.input.textChanged.connect(self._on_input_changed)
         self.input.imagePasted.connect(self.stage_attachment)
         self.input.filesPasted.connect(self._on_files_pasted)
@@ -448,10 +522,6 @@ class AigisDock(QgsDockWidget):
         self.model_combo.addItem(self.tr("Default model"), "")
         self.model_combo.activated.connect(self._on_model_selected)
 
-        self.usage_label = QLabel("", self.composer_frame)
-        self.usage_label.setVisible(False)
-        comp_footer.addWidget(self.usage_label)
-
         self.stop_button = QPushButton("", self.composer_frame)
         self.stop_button.setObjectName("AigisStopBtn")
         self.stop_button.setFixedSize(32, 32)
@@ -476,12 +546,109 @@ class AigisDock(QgsDockWidget):
 
         comp_layout.addLayout(comp_footer)
         body_layout.addWidget(self.composer_frame)
+
+        # Compact bottom context window indicator + Compact action
+        self.context_bar = QWidget(body)
+        self.context_bar.setObjectName("AigisContextBar")
+        ctx_layout = QHBoxLayout(self.context_bar)
+        ctx_layout.setContentsMargins(4, 0, 4, 0)
+        ctx_layout.setSpacing(6)
+        self.usage_label = QLabel("", self.context_bar)
+        self.usage_label.setObjectName("AigisUsageLabel")
+        ctx_layout.addWidget(self.usage_label)
+        ctx_layout.addStretch(1)
+        self.compact_button = QPushButton(self.tr("Compact"), self.context_bar)
+        self.compact_button.setObjectName("AigisCompactBtn")
+        self.compact_button.setProperty("ghost", True)
+        self.compact_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.compact_button.setToolTip(
+            self.tr("Summarize older turns to free up context space")
+        )
+        self.compact_button.setEnabled(False)
+        self.compact_button.clicked.connect(self._on_compact_clicked)
+        ctx_layout.addWidget(self.compact_button)
+        body_layout.addWidget(self.context_bar)
+
         root.addWidget(body, 1)
+
+        self.mention_popup = QListWidget(container)
+        self.mention_popup.setObjectName("AigisMentionPopup")
+        self.mention_popup.setVisible(False)
+        self.mention_popup.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.mention_popup.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.mention_popup.itemClicked.connect(self._on_mention_item_clicked)
+
+        self._main_placeholder = QWidget(self)
+        self._main_placeholder.setObjectName("AigisMainPlaceholder")
+        ph_lay = QVBoxLayout(self._main_placeholder)
+        ph_lay.setContentsMargins(16, 24, 16, 24)
+        ph_lay.setSpacing(10)
+        ph_lay.addStretch(1)
+        self._placeholder_label = QLabel(
+            self.tr("AIGIS chat is open in a Print Layout window."),
+            self._main_placeholder,
+        )
+        self._placeholder_label.setWordWrap(True)
+        self._placeholder_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ph_lay.addWidget(self._placeholder_label)
+        self._placeholder_btn = QPushButton(
+            self.tr("Bring chat back here"),
+            self._main_placeholder,
+        )
+        self._placeholder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._placeholder_btn.clicked.connect(self.reclaim_container)
+        ph_lay.addWidget(self._placeholder_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        ph_lay.addStretch(1)
+        self._main_placeholder.setVisible(False)
 
         self.setWidget(container)
         self._load_initial_cached_models()
         self._add_welcome_message()
         self._sync_permission_button()
+        self.apply_theme()
+
+    def set_active_layer_provider(self, provider: Callable[[], object]) -> None:
+        """Register callback returning the active QGIS map layer (or None)."""
+        self._active_layer_provider = provider or (lambda: None)
+
+    def current_layout_context(self) -> str:
+        """Return active Print Layout / Atlas context when docked in a designer."""
+        if self._context_provider is None:
+            return ""
+        try:
+            return str(self._context_provider() or "").strip()
+        except Exception:
+            return ""
+
+    def borrow_container_to(
+        self, host, context_provider: Optional[Callable[[], str]] = None
+    ) -> None:
+        """Move the live chat container into a Print Layout Designer dock host."""
+        if self._borrower is host:
+            self._context_provider = context_provider
+            return
+        if self._borrower is not None and self._borrower is not host:
+            self._borrower.show_placeholder()
+        self.setWidget(self._main_placeholder)
+        self._main_placeholder.show()
+        self._apply_placeholder_theme()
+        host.setWidget(self._container)
+        self._container.show()
+        self._borrower = host
+        self._context_provider = context_provider
+
+    def reclaim_container(self) -> None:
+        """Restore the live chat container back into the main QGIS dock."""
+        borrower = self._borrower
+        self._borrower = None
+        self._context_provider = None
+        self._main_placeholder.hide()
+        self.setWidget(self._container)
+        self._container.show()
+        if borrower is not None:
+            borrower.show_placeholder()
         self.apply_theme()
 
     def showEvent(self, event) -> None:
@@ -496,6 +663,8 @@ class AigisDock(QgsDockWidget):
         super().resizeEvent(event)
         self._reposition_jump_button()
         self._sync_input_height()
+        if self.mention_popup.isVisible():
+            self._position_mention_popup()
 
     def _sync_send_button_state(self) -> None:
         has_payload = bool(self.input.toPlainText().strip()) or bool(
@@ -512,6 +681,7 @@ class AigisDock(QgsDockWidget):
     def _on_input_changed(self) -> None:
         self._sync_input_height()
         self._sync_send_button_state()
+        self._update_mention_popup()
 
     def _sync_input_height(self) -> None:
         doc = self.input.document()
@@ -534,13 +704,19 @@ class AigisDock(QgsDockWidget):
             visual_lines += max(1, blk_lines)
             block = block.next()
 
+        if not self.input.toPlainText() and self.input.placeholderText():
+            ph_w = fm.horizontalAdvance(self.input.placeholderText())
+            if ph_w > avail_w:
+                ph_lines = min(2, max(1, int(math.ceil(ph_w / float(avail_w)))))
+                visual_lines = max(visual_lines, ph_lines)
+
         visual_lines = max(1, visual_lines)
         if visual_lines <= 1:
-            target = 30
+            target = 34
         else:
             line_h = max(16, fm.lineSpacing())
             pad = int(doc.documentMargin() * 2) + 8
-            target = max(30, min(130, visual_lines * line_h + pad))
+            target = max(34, min(130, visual_lines * line_h + pad))
         if self.input.height() != target:
             self.input.setFixedHeight(target)
 
@@ -558,9 +734,15 @@ class AigisDock(QgsDockWidget):
         self.new_chat_button.setToolTip(self.tr("New Chat"))
         self.history_button.setToolTip(self.tr("History"))
         self.reconnect_button.setToolTip(self.tr("Reconnect"))
+        self.bug_button.setToolTip(self.tr("Report a bug"))
         self.settings_button.setToolTip(self.tr("Settings"))
+        self._placeholder_label.setText(
+            self.tr("AIGIS chat is open in a Print Layout window.")
+        )
+        self._placeholder_btn.setText(self.tr("Bring chat back here"))
         self.quote_close_btn.setToolTip(self.tr("Clear quote"))
         self.input.setPlaceholderText(self.tr("Ask AIGIS anything about your map..."))
+        self._sync_input_height()
         self.attach_button.setToolTip(self.tr("Attach image or geospatial file"))
         self.model_button.setToolTip(self.tr("Select AI model & effort"))
         self.stop_button.setToolTip(self.tr("Stop current AI response (Esc)"))
@@ -568,8 +750,28 @@ class AigisDock(QgsDockWidget):
         self.jump_bottom_button.setToolTip(self.tr("Scroll to latest message"))
         if not self._models_list:
             self.model_button.setText(self.tr("Default model ▾"))
+        self.compact_button.setText(self.tr("Compact"))
+        self.compact_button.setToolTip(
+            self.tr("Summarize older turns to free up context space")
+        )
         self._sync_permission_button()
         self._update_jump_button()
+        if self._welcome_widget is not None:
+            greetings, subtitle, chips = self._welcome_texts()
+            if self._welcome_title is not None:
+                self._welcome_title.setText(
+                    greetings[self._welcome_greeting_idx % len(greetings)]
+                )
+            if self._welcome_sub is not None:
+                self._welcome_sub.setText(subtitle)
+            for btn, idx in self._welcome_chips:
+                if 0 <= idx < len(chips):
+                    btn.setText(f"→  {chips[idx][0]}")
+        for i in range(self.feed_layout.count()):
+            item = self.feed_layout.itemAt(i)
+            child = item.widget() if item is not None else None
+            if child is not None and hasattr(child, "retranslate_ui"):
+                child.retranslate_ui()
         if self._backend is not None:
             self._on_status_changed(self._backend.status)
         else:
@@ -579,15 +781,15 @@ class AigisDock(QgsDockWidget):
         """Apply light/dark stylesheet to the dock and restyle all feed cards."""
         dark = is_dark(self)
         u = card_colors(dark)["ui"]
-        w = self.widget()
-        if w is not None:
-            w.setStyleSheet(dock_stylesheet(dark))
+        self._container.setStyleSheet(dock_stylesheet(dark))
         self.brand_icon.setPixmap(brand_pixmap(18))
         self.undo_button.setIcon(svg_icon("undo", u["muted"], size=15))
         self.new_chat_button.setIcon(svg_icon("plus", u["muted"], size=15))
         self.history_button.setIcon(svg_icon("history", u["muted"], size=15))
         self.reconnect_button.setIcon(svg_icon("refresh", u["muted"], size=15))
+        self.bug_button.setIcon(svg_icon("bug", u["muted"], size=15))
         self.settings_button.setIcon(svg_icon("settings", u["muted"], size=15))
+        self._apply_placeholder_theme()
         self.attach_button.setIcon(svg_icon("attach", u["muted"], size=15))
         self.quote_close_btn.setIcon(svg_icon("close", u["muted"], size=12))
         self.send_button.setIcon(svg_icon("send", "#FFFFFF", size=16))
@@ -595,9 +797,13 @@ class AigisDock(QgsDockWidget):
         self.status_label.setStyleSheet(
             f"color: {u['muted']}; font-size: 11px; border: none;"
         )
-        self.usage_label.setStyleSheet(
-            f"color: {u['muted']}; font-size: 10px; border: none;"
+        self.compact_button.setStyleSheet(
+            f"QPushButton#AigisCompactBtn {{ color: {u['muted']}; font-size: 10.5px; "
+            f"border: 1px solid {u['border']}; border-radius: 6px; padding: 1px 7px; background: transparent; }} "
+            f"QPushButton#AigisCompactBtn:hover {{ background-color: {u['ghost_hover']}; color: {u['text']}; }} "
+            f"QPushButton#AigisCompactBtn:disabled {{ color: {u['muted']}; opacity: 0.45; }}"
         )
+        self._refresh_usage_label()
         self.activity_label.setStyleSheet(
             f"color: {u['accent']}; font-size: 11px; font-weight: 600; border: none; background: transparent;"
         )
@@ -755,6 +961,7 @@ class AigisDock(QgsDockWidget):
                     logging.getLogger(__name__).debug("Signal disconnect failed: %s", exc)
             for attr, slot in (
                 ("usageUpdated", self._on_usage_updated),
+                ("contextUsageUpdated", self._on_context_usage_updated),
                 ("contextCompacted", self._on_context_compacted),
                 ("modelsUpdated", self._on_models_updated),
             ):
@@ -767,8 +974,10 @@ class AigisDock(QgsDockWidget):
         self._backend = backend
         self._connected_info = ""
         self._token_usage = (0, 0)
-        self._refresh_usage_label()
+        self._context_tokens = 0
+        self._context_estimated = load_config().backend != "byok"
         self._load_initial_cached_models()
+        self._refresh_usage_label()
         self._sync_permission_button()
         if backend is None:
             return
@@ -782,6 +991,8 @@ class AigisDock(QgsDockWidget):
         backend.errorOccurred.connect(self._on_error)
         if hasattr(backend, "usageUpdated"):
             backend.usageUpdated.connect(self._on_usage_updated)
+        if hasattr(backend, "contextUsageUpdated"):
+            backend.contextUsageUpdated.connect(self._on_context_usage_updated)
         if hasattr(backend, "contextCompacted"):
             backend.contextCompacted.connect(self._on_context_compacted)
         if hasattr(backend, "modelsUpdated"):
@@ -834,6 +1045,7 @@ class AigisDock(QgsDockWidget):
             if persist:
                 save_cached_models(clean_models, target_id, model_cache_key())
         self.model_combo.blockSignals(False)
+        self._refresh_usage_label()
 
     def _on_model_button_clicked(self) -> None:
         if not self._models_list:
@@ -879,14 +1091,132 @@ class AigisDock(QgsDockWidget):
             self.model_combo.setCurrentIndex(idx)
             self.model_button.setText(f"{self.model_combo.currentText()} ▾")
             self.model_combo.blockSignals(False)
+        self._refresh_usage_label()
         if self._backend is not None:
             self._ensure_backend_started()
             if hasattr(self._backend, "set_model"):
                 self._backend.set_model(model_id)
+        self._refresh_usage_label()
 
     def _on_model_selected(self, index: int) -> None:
         model_id = str(self.model_combo.itemData(index) or "").strip()
         self._select_model_id(model_id)
+
+    def _apply_placeholder_theme(self) -> None:
+        u = card_colors(is_dark(self))["ui"]
+        self._main_placeholder.setStyleSheet(
+            f"QWidget#AigisMainPlaceholder {{ background-color: {u['surface']}; color: {u['text']}; }}"
+            f"QLabel {{ color: {u['muted']}; font-size: 11.5px; border: none; background: transparent; }}"
+            f"QPushButton {{ background-color: {u['accent']}; color: #FFFFFF; border: none; "
+            f"border-radius: 8px; padding: 6px 14px; font-size: 11.5px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {u['accent_hover']}; }}"
+        )
+
+    def _loaded_layers_snapshot(self) -> tuple[list, Optional[str]]:
+        try:
+            layers = list(QgsProject.instance().mapLayers().values())
+        except Exception:
+            layers = []
+        active_id = None
+        try:
+            active_layer = self._active_layer_provider()
+            if active_layer is not None and hasattr(active_layer, "id"):
+                active_id = str(active_layer.id() or "")
+        except Exception:
+            active_id = None
+        return layers, active_id
+
+    def _update_mention_popup(self) -> None:
+        cursor = self.input.textCursor()
+        pos = cursor.position()
+        before = self.input.toPlainText()[:pos]
+        match = _MENTION_TRIGGER_RE.search(before)
+        if not match:
+            self.mention_popup.setVisible(False)
+            return
+
+        layers, active_id = self._loaded_layers_snapshot()
+        candidates = build_mention_candidates(layers, active_id, match.group(1))
+        if not candidates:
+            self.mention_popup.setVisible(False)
+            return
+
+        self.mention_popup.clear()
+        for cand in candidates[:20]:
+            label = cand["name"]
+            tags: list[str] = []
+            if cand["active"]:
+                tags.append(self.tr("active"))
+            if cand["selected"] > 0:
+                tags.append(self.tr("{0} selected").format(cand["selected"]))
+            if tags:
+                label = f"{label}  [{', '.join(tags)}]"
+            item = QListWidgetItem(label, self.mention_popup)
+            item.setData(Qt.ItemDataRole.UserRole, cand)
+        self.mention_popup.setCurrentRow(0)
+        self._position_mention_popup()
+        self.mention_popup.setVisible(True)
+        self.mention_popup.raise_()
+
+    def _position_mention_popup(self) -> None:
+        count = min(8, self.mention_popup.count())
+        if count <= 0:
+            return
+        row_h = max(24, self.mention_popup.sizeHintForRow(0))
+        popup_h = min(220, count * row_h + 10)
+        comp_tl = self.composer_frame.mapTo(self._container, QPoint(0, 0))
+        popup_w = max(200, self.composer_frame.width())
+        y = max(self.header_frame.height() + 4, comp_tl.y() - popup_h - 4)
+        self.mention_popup.setGeometry(comp_tl.x(), y, popup_w, popup_h)
+
+    def _insert_mention_item(self, item: Optional[QListWidgetItem]) -> bool:
+        if item is None:
+            return False
+        cand = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(cand, dict) or not cand.get("name"):
+            return False
+        name = str(cand["name"])
+        token = f'@"{name}" ' if any(ch.isspace() for ch in name) else f"@{name} "
+
+        cursor = self.input.textCursor()
+        pos = cursor.position()
+        before = self.input.toPlainText()[:pos]
+        match = _MENTION_TRIGGER_RE.search(before)
+        if match:
+            start = match.start()
+            cursor.setPosition(start)
+            cursor.setPosition(pos, QTextCursor.MoveMode.KeepAnchor)
+            cursor.insertText(token)
+            self.input.setTextCursor(cursor)
+        self.mention_popup.setVisible(False)
+        self.input.setFocus()
+        return True
+
+    def _on_mention_item_clicked(self, item: QListWidgetItem) -> None:
+        self._insert_mention_item(item)
+
+    def _extract_mentioned_layer_notes(self, text: str) -> str:
+        if not text or "@" not in text:
+            return ""
+        layers, _active_id = self._loaded_layers_snapshot()
+        candidates = build_mention_candidates(layers, None, "")
+        if not candidates:
+            return ""
+        by_name = {c["name"].lower(): c for c in candidates}
+        matched: list[str] = []
+        seen: set[str] = set()
+        for m in _MENTION_TOKEN_RE.finditer(text):
+            raw_name = (m.group(1) or m.group(2) or "").strip()
+            key = raw_name.lower()
+            cand = by_name.get(key)
+            if cand is not None and cand["id"] not in seen:
+                seen.add(cand["id"])
+                matched.append(
+                    f"'{cand['name']}' (id={cand['id']}, {cand['selected']} selected)"
+                )
+        if not matched:
+            return ""
+        return f"[Mentioned layers: {', '.join(matched)}]"
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self.scroll_area and event.type() == QEvent.Type.Resize:
@@ -894,6 +1224,8 @@ class AigisDock(QgsDockWidget):
         if obj is self.input:
             if event.type() == QEvent.Type.Resize:
                 self._sync_input_height()
+                if self.mention_popup.isVisible():
+                    self._position_mention_popup()
             elif event.type() == QEvent.Type.FocusIn:
                 self.composer_frame.setProperty("focused", "true")
                 st = self.composer_frame.style()
@@ -906,8 +1238,33 @@ class AigisDock(QgsDockWidget):
                 if st is not None:
                     st.unpolish(self.composer_frame)
                     st.polish(self.composer_frame)
+                if self.mention_popup.isVisible() and not self.mention_popup.underMouse():
+                    self.mention_popup.setVisible(False)
             elif event.type() == QEvent.Type.KeyPress:
                 key = event.key()
+                if self.mention_popup.isVisible():
+                    if key == Qt.Key.Key_Up:
+                        cur = self.mention_popup.currentRow()
+                        cnt = self.mention_popup.count()
+                        if cnt > 0:
+                            self.mention_popup.setCurrentRow((cur - 1) % cnt)
+                        return True
+                    if key == Qt.Key.Key_Down:
+                        cur = self.mention_popup.currentRow()
+                        cnt = self.mention_popup.count()
+                        if cnt > 0:
+                            self.mention_popup.setCurrentRow((cur + 1) % cnt)
+                        return True
+                    if key in (
+                        Qt.Key.Key_Return,
+                        Qt.Key.Key_Enter,
+                        Qt.Key.Key_Tab,
+                    ):
+                        self._insert_mention_item(self.mention_popup.currentItem())
+                        return True
+                    if key == Qt.Key.Key_Escape:
+                        self.mention_popup.setVisible(False)
+                        return True
                 if key == Qt.Key.Key_Escape and self.stop_button.isEnabled():
                     self._on_stop_clicked()
                     return True
@@ -1011,9 +1368,9 @@ class AigisDock(QgsDockWidget):
             c_lay.setContentsMargins(6, 3, 4, 3)
             c_lay.setSpacing(5)
 
-            icon_lbl = QLabel(chip)
-            icon_lbl.setStyleSheet("border: none; background: transparent;")
             if att["kind"] == "image":
+                icon_lbl = ClickableLabel("", chip)
+                icon_lbl.setStyleSheet("border: none; background: transparent;")
                 pix = QPixmap(att["path"])
                 if not pix.isNull():
                     icon_lbl.setPixmap(
@@ -1028,15 +1385,28 @@ class AigisDock(QgsDockWidget):
                 else:
                     icon_lbl.setPixmap(svg_icon("image", u["accent"], 14).pixmap(14, 14))
                     icon_lbl.setFixedSize(16, 16)
+                icon_lbl.setToolTip(f"{att['path']} — {self.tr('Click to preview')}")
+                icon_lbl.clicked.connect(
+                    lambda p=att["path"]: self._open_image_preview(p)
+                )
             else:
+                icon_lbl = QLabel(chip)
+                icon_lbl.setStyleSheet("border: none; background: transparent;")
                 icon_lbl.setPixmap(svg_icon("attach", u["accent"], 14).pixmap(14, 14))
                 icon_lbl.setFixedSize(16, 16)
             c_lay.addWidget(icon_lbl)
 
             name = att["name"]
             short_name = name if len(name) <= 24 else name[:21] + "…"
-            name_lbl = QLabel(short_name, chip)
-            name_lbl.setToolTip(att["path"])
+            if att["kind"] == "image":
+                name_lbl = ClickableLabel(short_name, chip)
+                name_lbl.setToolTip(f"{att['path']} — {self.tr('Click to preview')}")
+                name_lbl.clicked.connect(
+                    lambda p=att["path"]: self._open_image_preview(p)
+                )
+            else:
+                name_lbl = QLabel(short_name, chip)
+                name_lbl.setToolTip(att["path"])
             name_lbl.setStyleSheet(
                 f"color: {u['text']}; font-size: 11px; border: none; background: transparent;"
             )
@@ -1084,10 +1454,12 @@ class AigisDock(QgsDockWidget):
             )
             return info
         except Exception as exc:
+            err_msg = self.tr("**Error loading file:** {0}").format(exc)
+            self._last_error_text = err_msg
             self._append_card(
                 MessageCard(
                     "system",
-                    self.tr("**Error loading file:** {0}").format(exc),
+                    err_msg,
                     self.feed_container,
                     is_error=True,
                 )
@@ -1108,6 +1480,28 @@ class AigisDock(QgsDockWidget):
         )
         for p in paths or []:
             self.stage_attachment(p)
+
+    def _welcome_texts(self) -> tuple[list[str], str, list[tuple[str, str]]]:
+        greetings = [
+            self.tr("What are we mapping today?"),
+            self.tr("Where should we start?"),
+        ]
+        subtitle = self.tr("Ask about layers, spatial analysis, basemaps, or layouts.")
+        chips = [
+            (
+                self.tr("Inspect loaded layers"),
+                self.tr("What layers are currently loaded in this QGIS project?"),
+            ),
+            (
+                self.tr("Add Esri satellite basemap"),
+                self.tr("Add esri_world_imagery basemap"),
+            ),
+            (
+                self.tr("Render map preview"),
+                self.tr("Render a preview of the current map canvas"),
+            ),
+        ]
+        return greetings, subtitle, chips
 
     def _add_welcome_message(self) -> None:
         if self._welcome_widget is not None:
@@ -1130,46 +1524,34 @@ class AigisDock(QgsDockWidget):
         icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(icon_lbl)
 
-        greetings = [
-            self.tr("What are we mapping today?"),
-            self.tr("Where should we start?"),
-        ]
-        title = QLabel(secrets.choice(greetings), hero)
+        greetings, subtitle, chips = self._welcome_texts()
+        self._welcome_greeting_idx = secrets.randbelow(len(greetings))
+        title = QLabel(greetings[self._welcome_greeting_idx], hero)
         title.setObjectName("AigisWelcomeTitle")
         title.setWordWrap(True)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(title)
+        self._welcome_title = title
 
-        sub = QLabel(
-            self.tr("Ask about layers, spatial analysis, basemaps, or layouts."), hero
-        )
+        sub = QLabel(subtitle, hero)
         sub.setObjectName("AigisWelcomeSubtitle")
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(sub)
+        self._welcome_sub = sub
 
-        chips = [
-            (
-                self.tr("Inspect loaded layers"),
-                self.tr("What layers are currently loaded in this QGIS project?"),
-            ),
-            (
-                self.tr("Add Esri satellite basemap"),
-                self.tr("Add esri_world_imagery basemap"),
-            ),
-            (
-                self.tr("Render map preview"),
-                self.tr("Render a preview of the current map canvas"),
-            ),
-        ]
-        for label_text, prompt_text in chips:
+        self._welcome_chips = []
+        for idx, (label_text, _prompt_text) in enumerate(chips):
             btn = QPushButton(f"→  {label_text}", hero)
             btn.setProperty("chip", True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(
-                lambda _=False, p=prompt_text: self._send_quick_prompt(p)
+                lambda _=False, i=idx: self._send_quick_prompt(
+                    self._welcome_texts()[2][i][1]
+                )
             )
             lay.addWidget(btn)
+            self._welcome_chips.append((btn, idx))
 
         self._welcome_widget = hero
         self._append_card(hero)
@@ -1180,6 +1562,9 @@ class AigisDock(QgsDockWidget):
             self.feed_layout.removeWidget(self._welcome_widget)
             self._welcome_widget.deleteLater()
             self._welcome_widget = None
+            self._welcome_title = None
+            self._welcome_sub = None
+            self._welcome_chips = []
 
     def _send_quick_prompt(self, prompt_text: str) -> None:
         self.input.setPlainText(prompt_text)
@@ -1431,6 +1816,12 @@ class AigisDock(QgsDockWidget):
         self._record_history("user", history_text, title_hint=title_hint)
 
         prompt_parts: list[str] = []
+        layout_ctx = self.current_layout_context()
+        if layout_ctx:
+            prompt_parts.append(f"[{layout_ctx}]")
+        mention_notes = self._extract_mentioned_layer_notes(display_text)
+        if mention_notes:
+            prompt_parts.append(mention_notes)
         if loaded_notes:
             prompt_parts.append("\n".join(loaded_notes))
         if display_text:
@@ -1513,6 +1904,8 @@ class AigisDock(QgsDockWidget):
         self._ignored_acp_call_ids.clear()
         self._history_session_id = None
         self._token_usage = (0, 0)
+        self._context_tokens = 0
+        self._context_estimated = load_config().backend != "byok"
         self._turn_count = 0
         self._tool_count = 0
         self._user_scrolled_up = False
@@ -1528,6 +1921,48 @@ class AigisDock(QgsDockWidget):
                 self._cwd_provider(), [self._mcp.stdio_server_config()]
             )
 
+    def _open_image_preview(self, image_path: str) -> None:
+        dlg = ImagePreviewDialog(image_path, parent=self)
+        dlg.exec()
+
+    def _current_debug_info(self) -> str:
+        return collect_debug_info(
+            backend_label=self._connected_info,
+            last_error=self._last_error_text,
+        )
+
+    def _open_github_issue(self) -> None:
+        url = build_issue_url(self._current_debug_info())
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _copy_debug_info(self) -> None:
+        info = self._current_debug_info()
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(info)
+        self._hide_welcome()
+        self._append_card(
+            MessageCard(
+                "system",
+                self.tr("Sanitized debug info copied to clipboard."),
+                self.feed_container,
+            )
+        )
+
+    def _on_bug_clicked(self) -> None:
+        menu = QMenu(self)
+        menu.setStyleSheet(menu_stylesheet(is_dark(self)))
+        act_issue = QAction(self.tr("Open GitHub Issue"), menu)
+        act_issue.triggered.connect(self._open_github_issue)
+        menu.addAction(act_issue)
+
+        act_copy = QAction(self.tr("Copy Debug Info"), menu)
+        act_copy.triggered.connect(self._copy_debug_info)
+        menu.addAction(act_copy)
+
+        pos = self.bug_button.mapToGlobal(QPoint(0, self.bug_button.height() + 2))
+        menu.exec(pos)
+
     def _on_reconnect(self) -> None:
         if self._backend is None or self._mcp is None:
             return
@@ -1535,18 +1970,107 @@ class AigisDock(QgsDockWidget):
         self._backend.start(self._cwd_provider(), [self._mcp.stdio_server_config()])
 
     def _refresh_usage_label(self) -> None:
+        cfg = load_config()
+        service = resolve_service_name(cfg)
+        model = self._current_model_id or cfg.byok_model or ""
+        limit = get_context_limit(service, model)
+
+        used = self._context_tokens
+        if used == 0 and self._token_usage != (0, 0):
+            used = self._token_usage[0] + self._token_usage[1]
+
+        pct, level = context_usage_level(used, limit)
+        prefix = "~" if (self._context_estimated and used > 0) else ""
+        pct_int = min(999, round(pct))
+        label = (
+            f"{prefix}{format_token_count(used)} / {format_token_count(limit)} · {pct_int}%"
+        )
+        self.usage_label.setText(label)
+        self.usage_label.setVisible(True)
+
+        u = card_colors(is_dark(self))["ui"]
+        if level == "danger":
+            color = u["danger"]
+            weight = "700"
+        elif level == "warn":
+            color = u["warn"]
+            weight = "600"
+        else:
+            color = u["muted"]
+            weight = "400"
+        self.usage_label.setStyleSheet(
+            f"color: {color}; font-size: 10.5px; font-weight: {weight}; "
+            "border: none; background: transparent;"
+        )
+
+        svc_display = f"{service} ({model})" if model else service
+        est_note = self.tr(" (estimated)") if self._context_estimated else ""
+        tip_lines = [
+            self.tr("Context window: {0}").format(svc_display),
+            f"{used:,} / {limit:,} tokens ({pct:.1f}%){est_note}",
+        ]
         in_tok, out_tok = self._token_usage
         if in_tok or out_tok:
-            total = in_tok + out_tok
-            label = f"{total / 1000.0:.1f}k tok" if total >= 1000 else f"{total} tok"
-            self.usage_label.setText(label)
-            self.usage_label.setToolTip(
-                f"Input: {in_tok} tokens • Output: {out_tok} tokens"
-            )
-            self.usage_label.setVisible(True)
-        else:
-            self.usage_label.setVisible(False)
+            tip_lines.append(f"Session: {in_tok:,} in • {out_tok:,} out")
+        self.usage_label.setToolTip("\n".join(tip_lines))
+
+        busy = self._backend is not None and getattr(self._backend, "status", "") in (
+            "busy",
+            "connecting",
+        )
+        has_chat = bool(self._history_session_id) or self._turn_count > 0 or used > 0
+        self.compact_button.setEnabled(has_chat and not busy)
         self._refresh_status_tooltip()
+
+    def _on_compact_clicked(self) -> None:
+        if self._backend is None:
+            return
+        if getattr(self._backend, "status", "") in ("busy", "connecting"):
+            return
+        if not hasattr(self._backend, "compact_context"):
+            return
+        summary = ""
+        if self._history is not None and self._history_session_id:
+            summary = self._history.build_handoff_context(
+                self._history_session_id, max_messages=10, max_chars=3000
+            )
+        try:
+            ok = self._backend.compact_context(summary)
+        except TypeError:
+            ok = self._backend.compact_context()
+        if ok is False:
+            self._append_card(
+                MessageCard(
+                    "system",
+                    self.tr("Not enough conversation turns to compact yet."),
+                    self.feed_container,
+                )
+            )
+
+    def apply_history_handoff(self, announce: bool = True) -> bool:
+        """Carry active chat history into a newly switched backend service."""
+        if (
+            self._backend is None
+            or self._history is None
+            or not self._history_session_id
+        ):
+            return False
+        handoff = self._history.build_handoff_context(self._history_session_id)
+        if not handoff or not hasattr(self._backend, "set_handoff_context"):
+            return False
+        self._backend.set_handoff_context(handoff)
+        self._context_tokens = max(1, len(handoff) // 4)
+        self._context_estimated = True
+        self._refresh_usage_label()
+        if announce:
+            self._append_card(
+                MessageCard(
+                    "system",
+                    self.tr("Switched service — conversation context carried over."),
+                    self.feed_container,
+                )
+            )
+        return True
 
     def _refresh_status_tooltip(self) -> None:
         parts = []
@@ -1602,6 +2126,9 @@ class AigisDock(QgsDockWidget):
         elif status == "error":
             self._stop_activity()
             self.status_label.setText(self.tr("✖ Error"))
+            if not self._last_error_text:
+                self._last_error_text = "Backend status: error"
+        self._refresh_usage_label()
 
     def _on_connected_info(self, info: str) -> None:
         self._connected_info = info
@@ -1610,6 +2137,11 @@ class AigisDock(QgsDockWidget):
     def _on_usage_updated(self, in_tok: int, out_tok: int) -> None:
         prev_in, prev_out = self._token_usage
         self._token_usage = (prev_in + in_tok, prev_out + out_tok)
+        self._refresh_usage_label()
+
+    def _on_context_usage_updated(self, tokens: int, is_estimated: bool) -> None:
+        self._context_tokens = max(0, int(tokens))
+        self._context_estimated = bool(is_estimated)
         self._refresh_usage_label()
 
     def _on_context_compacted(self) -> None:
@@ -1792,6 +2324,7 @@ class AigisDock(QgsDockWidget):
         self._stop_activity()
         self._finalize_steps_group(collapse=True)
         self._current_assistant_card = None
+        self._last_error_text = str(message or "")
         self._append_card(
             MessageCard(
                 "system",

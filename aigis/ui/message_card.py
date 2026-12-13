@@ -17,6 +17,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from .icons import brand_pixmap, svg_icon, svg_pixmap
+from .image_preview_dialog import ClickableLabel, ImagePreviewDialog
 from .theme import card_colors, is_dark, menu_stylesheet
 
 
@@ -149,7 +150,7 @@ class MessageCard(QFrame):
                 if kind == "image" and path and os.path.isfile(path):
                     pix = QPixmap(path)
                     if not pix.isNull():
-                        thumb = QLabel(self)
+                        thumb = ClickableLabel("", self)
                         scaled = pix.scaled(
                             160,
                             100,
@@ -157,8 +158,13 @@ class MessageCard(QFrame):
                             Qt.TransformationMode.SmoothTransformation,
                         )
                         thumb.setPixmap(scaled)
-                        thumb.setToolTip(name)
+                        thumb.setToolTip(
+                            f"{name} — {self.tr('Click to preview')}"
+                        )
                         thumb.setObjectName("AigisCardImgThumb")
+                        thumb.clicked.connect(
+                            lambda p=path: self._open_image_preview(p)
+                        )
                         self.attachments_row.addWidget(thumb)
                         self._attachment_labels.append(thumb)
                         continue
@@ -244,6 +250,10 @@ class MessageCard(QFrame):
         self._action_buttons.append((icon_kind, btn))
         row.addWidget(btn)
         return btn
+
+    def _open_image_preview(self, image_path: str) -> None:
+        dlg = ImagePreviewDialog(image_path, parent=self)
+        dlg.exec()
 
     def _on_copy_clicked(self) -> None:
         self.copyRequested.emit(self._text)
