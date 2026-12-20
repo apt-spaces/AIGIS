@@ -82,3 +82,32 @@ def sanitize_text(text: str) -> str:
     out = _WIN_PATH_RE.sub(_redact_path_match, out)
     out = _UNIX_PATH_RE.sub(_redact_path_match, out)
     return out
+
+
+_MD_BOLD_STAR_RE = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
+_MD_BOLD_UNDER_RE = re.compile(r"(?<!\w)__(.+?)__(?!\w)", re.DOTALL)
+_MD_FENCE_RE = re.compile(r"```[A-Za-z0-9_-]*\n?(.*?)```", re.DOTALL)
+_MD_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+
+
+def strip_markdown_bold(text: str) -> str:
+    """Remove raw Markdown bold markers (**text** / __text__) while keeping text intact."""
+    if not text:
+        return ""
+    out = str(text)
+    out = _MD_BOLD_STAR_RE.sub(r"\1", out)
+    out = _MD_BOLD_UNDER_RE.sub(r"\1", out)
+    return out
+
+
+def to_plain_text(text: str) -> str:
+    """Convert Markdown-formatted error or status text into clean plain text."""
+    if not text:
+        return ""
+    out = str(text)
+    out = _MD_FENCE_RE.sub(lambda m: m.group(1).strip("\n"), out)
+    out = strip_markdown_bold(out)
+    out = _MD_INLINE_CODE_RE.sub(r"\1", out)
+    out = _MD_LINK_RE.sub(r"\1 (\2)", out)
+    return out

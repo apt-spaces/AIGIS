@@ -29,6 +29,7 @@ from .ui.dock import AigisDock
 from .ui.history_dialog import HistoryDialog
 from .ui.icons import brand_icon
 from .ui.layout_dock import AigisLayoutDock, describe_layout_context
+from .ui.notification_toast import dismiss_active_toast
 from .ui.settings_dialog import SettingsDialog
 from .utils.log import log
 
@@ -97,7 +98,7 @@ class AigisPlugin:
             cfg.compact_threshold_tokens,
         )
 
-    def _open_settings(self) -> None:
+    def _open_settings(self, initial_tab: int = 0) -> None:
         old_cfg = load_config()
         mem_store = MemoryStore()
         old_user = mem_store.active_user()
@@ -111,6 +112,7 @@ class AigisPlugin:
             mcp_url=url,
             conn_file_path=conn_path,
             parent=self.iface.mainWindow(),
+            initial_tab=int(initial_tab) if isinstance(initial_tab, int) else 0,
         )
         if dlg.exec():
             new_cfg = load_config()
@@ -183,7 +185,7 @@ class AigisPlugin:
     def _on_designer_opened(self, designer) -> None:
         if designer is None or self.dock is None:
             return
-        for existing in self._designer_hosts:
+        for existing in list(self._designer_hosts):
             if existing.get("designer") is designer:
                 return
             try:
@@ -195,46 +197,77 @@ class AigisPlugin:
         try:
             win = designer.window()
         except Exception:
+            win = None
+        if win is None:
             win = self.iface.mainWindow()
 
         action = QAction(brand_icon(), self.tr("AIGIS"), win)
+        action.setObjectName("AigisLayoutAction")
+        action.setToolTip(self.tr("Open AIGIS assistant in this Print Layout"))
         action.setCheckable(True)
+        action.setVisible(True)
+
         toolbar = None
-        try:
-            toolbar = designer.layoutToolbar()
-            if toolbar is not None:
+        created_toolbar = False
+        for tb_getter in ("layoutToolbar", "actionsToolbar", "navigationToolbar"):
+            try:
+                getter = getattr(designer, tb_getter, None)
+                if callable(getter):
+                    candidate = getter()
+                    if candidate is not None:
+                        toolbar = candidate
+                        break
+            except Exception as exc:
+                log(f"Layout designer {tb_getter}() failed: {exc}")
+
+        if toolbar is not None:
+            try:
                 toolbar.addAction(action)
-        except Exception:
-            toolbar = None
+            except Exception as exc:
+                log(f"Failed adding AIGIS action to layout toolbar: {exc}")
+                toolbar = None
+        elif win is not None and hasattr(win, "addToolBar"):
+            try:
+                toolbar = win.addToolBar("AIGIS")
+                if toolbar is not None:
+                    toolbar.setObjectName("AigisLayoutToolbar")
+                    toolbar.addAction(action)
+                    toolbar.show()
+                    created_toolbar = True
+            except Exception as exc:
+                log(f"Failed creating fallback AIGIS layout toolbar: {exc}")
+                toolbar = None
+
+        menu = None
+        for menu_getter in ("layoutMenu", "viewMenu"):
+            try:
+                getter = getattr(designer, menu_getter, None)
+                if callable(getter):
+                    candidate = getter()
+                    if candidate is not None:
+                        candidate.addAction(action)
+                        menu = candidate
+                        break
+            except Exception as exc:
+                log(f"Layout designer {menu_getter}() failed: {exc}")
 
         host = AigisLayoutDock(win)
         host.set_drop_handler(self.dock.stage_attachment)
+        dock_added = False
         try:
             designer.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, host)
-        except Exception:
-            pass
+            dock_added = True
+        except Exception as exc:
+            log(f"designer.addDockWidget failed: {exc}")
+        if not dock_added and win is not None and hasattr(win, "addDockWidget"):
+            try:
+                win.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, host)
+                dock_added = True
+            except Exception as exc:
+                log(f"Fallback win.addDockWidget failed: {exc}")
         host.hide()
 
-        def _on_action_triggered(checked: bool = False, h=host, d=designer) -> None:
-            if self.dock is None:
-                return
-            if checked:
-                h.show()
-                h.raise_()
-                self.dock.borrow_container_to(
-                    h, lambda ds=d: describe_layout_context(ds)
-                )
-            else:
-                h.close()
-
-        def _on_host_closed(h=host, act=action) -> None:
-            if self.dock is not None and self.dock._borrower is h:
-                self.dock.reclaim_container()
-            act.blockSignals(True)
-            act.setChecked(False)
-            act.blockSignals(False)
-
-        def _on_bring_here(h=host, d=designer, act=action) -> None:
+        def _activate_host(h=host, d=designer, act=action) -> None:
             if self.dock is None:
                 return
             h.show()
@@ -246,10 +279,34 @@ class AigisPlugin:
             act.setChecked(True)
             act.blockSignals(False)
 
-        def _on_host_visibility_changed(visible: bool, act=action) -> None:
+        def _on_action_triggered(checked: bool = False, h=host) -> None:
+            if self.dock is None:
+                return
+            if checked:
+                _activate_host()
+            else:
+                if self.dock._borrower is h:
+                    self.dock.reclaim_container()
+                h.hide()
+
+        def _on_host_closed(h=host, act=action) -> None:
+            if self.dock is not None and self.dock._borrower is h:
+                self.dock.reclaim_container()
+            act.blockSignals(True)
+            act.setChecked(False)
+            act.blockSignals(False)
+
+        def _on_bring_here() -> None:
+            _activate_host()
+
+        def _on_host_visibility_changed(visible: bool, h=host, d=designer, act=action) -> None:
             act.blockSignals(True)
             act.setChecked(bool(visible))
             act.blockSignals(False)
+            if visible and self.dock is not None and self.dock._borrower is not h:
+                self.dock.borrow_container_to(
+                    h, lambda ds=d: describe_layout_context(ds)
+                )
 
         action.triggered.connect(_on_action_triggered)
         host.closed.connect(_on_host_closed)
@@ -262,23 +319,40 @@ class AigisPlugin:
                 "action": action,
                 "host": host,
                 "toolbar": toolbar,
+                "created_toolbar": created_toolbar,
+                "menu": menu,
             }
         )
+        ctx = describe_layout_context(designer)
+        log(f"AIGIS attached to Print Layout Designer ({ctx or 'untitled'})")
 
     def _cleanup_designer_entry(self, entry: dict) -> None:
         designer = entry.get("designer")
         action = entry.get("action")
         host = entry.get("host")
         toolbar = entry.get("toolbar")
+        created_toolbar = bool(entry.get("created_toolbar"))
+        menu = entry.get("menu")
 
         if self.dock is not None and host is not None and self.dock._borrower is host:
             self.dock.reclaim_container()
+
+        if menu is not None and action is not None:
+            try:
+                menu.removeAction(action)
+            except Exception:
+                pass
 
         if toolbar is not None and action is not None:
             try:
                 toolbar.removeAction(action)
             except Exception:
                 pass
+            if created_toolbar:
+                try:
+                    toolbar.deleteLater()
+                except Exception:
+                    pass
         elif designer is not None and action is not None:
             try:
                 tb = designer.layoutToolbar()
@@ -380,6 +454,8 @@ class AigisPlugin:
             cwd_provider=self._project_cwd,
         )
         self.dock.settingsRequested.connect(self._open_settings)
+        if hasattr(self.dock, "settingsTabRequested"):
+            self.dock.settingsTabRequested.connect(self._open_settings)
         self.dock.historyRequested.connect(self._open_history)
 
         self.iface.addDockWidget(
@@ -396,20 +472,21 @@ class AigisPlugin:
             self.iface.layoutDesignerWillBeClosed.connect(
                 self._on_designer_will_be_closed
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            log(f"Layout designer signals unavailable: {exc}")
         try:
             existing_designers = self.iface.openLayoutDesigners()
             if isinstance(existing_designers, (list, tuple)):
                 for designer in existing_designers:
                     self._on_designer_opened(designer)
-        except Exception:
-            pass
+        except Exception as exc:
+            log(f"Failed inspecting open layout designers: {exc}")
 
         log("AIGIS loaded")
 
     def unload(self):
         """Stop bridges and remove menu entry, toolbar icon, and dock widget."""
+        dismiss_active_toast()
         try:
             self.iface.layoutDesignerOpened.disconnect(self._on_designer_opened)
         except Exception:

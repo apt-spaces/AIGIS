@@ -1,4 +1,4 @@
-# Dokumentasi AIGIS (v1.5.0)
+# Dokumentasi AIGIS (v1.5.1)
 
 Selamat datang di dokumentasi resmi **AIGIS** dari **APT.Spaces** — plugin asisten AI untuk **QGIS 3.40–3.44+** (siap Qt5 & Qt6), gratis tanpa langganan dan mendukung mode online maupun offline.
 
@@ -8,7 +8,7 @@ Selamat datang di dokumentasi resmi **AIGIS** dari **APT.Spaces** — plugin asi
 
 1. **Pasang ke QGIS:**
    - Dari folder proyek: jalankan `powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1`, **atau**
-   - Lewat menu QGIS: *Plugins → Manage and Install Plugins → Install from ZIP* → pilih `dist\aigis-1.5.0.zip`.
+   - Lewat menu QGIS: *Plugins → Manage and Install Plugins → Install from ZIP* → pilih `dist\aigis-1.5.1.zip`.
 2. **Buka Panel AIGIS:**
    - Klik ikon **AIGIS** di toolbar utama QGIS, menu *Plugins → AIGIS*, atau toolbar di jendela **Print Layout Designer**.
 3. **Mulai Bekerja:**
@@ -24,7 +24,7 @@ Selamat datang di dokumentasi resmi **AIGIS** dari **APT.Spaces** — plugin asi
 | [UI_UX_DESIGN.md](UI_UX_DESIGN.md) | Dokumentasi desain antarmuka, token warna Light/Dark, komponen, dan alur interaksi. |
 | [TOOLS_REFERENCE.md](TOOLS_REFERENCE.md) | Daftar tool AIGIS (layer, Processing, basemap, OSM, SQL, layout PDF, memori pengguna, PyQGIS) beserta contoh perintah. |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Solusi kendala umum, panduan Ollama offline, pemakaian tombol Bug Report, dan cara menjalankan tes. |
-| [CHANGELOG.md](CHANGELOG.md) | Catatan perubahan lengkap dari `v1.0.0` hingga `v1.5.0`. |
+| [CHANGELOG.md](CHANGELOG.md) | Catatan perubahan lengkap dari `v1.0.0` hingga `v1.5.1`. |
 | [ROADMAP.md](ROADMAP.md) | Peta jalan pengembangan & arsitektur Milestone M0–M10. |
 
 ---

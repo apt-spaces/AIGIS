@@ -1,9 +1,9 @@
-# AIGIS 快速指南 (v1.5.0)
+# AIGIS 快速指南 (v1.5.1)
 
 AIGIS 是由 **APT.Spaces** 开发的开源 QGIS AI 助手插件，支持 **QGIS 3.40–3.44+**（兼容 Qt5 与 Qt6）。您可以通过 `@mention` 自动补全检查图层、运行 Processing 工具、加载底图、获取 OpenStreetMap 数据、对 GeoPackage 或 PostGIS 执行 SQL 查询、直接在 Print Layout Designer 中排版出图，并将个人操作习惯保存在多用户 `memory.md` 配置文件中。
 
 ## 安装方法
-下载或构建 `dist/aigis-1.5.0.zip`，打开 QGIS → *插件 → 管理并安装插件 → 从 ZIP 安装*，然后启用 **AIGIS**。
+下载或构建 `dist/aigis-1.5.1.zip`，打开 QGIS → *插件 → 管理并安装插件 → 从 ZIP 安装*，然后启用 **AIGIS**。
 
 ## 快速上手
 - 点击 QGIS 工具栏或 **Print Layout Designer** 工具栏中的 **AIGIS** 图标即可打开面板（两者共用同一后端、历史记录以及当前布局和 Atlas 上下文）。

@@ -1,11 +1,11 @@
-# Panduan Pengguna AIGIS (v1.5.0)
+# Panduan Pengguna AIGIS (v1.5.1)
 
 **AIGIS** adalah plugin asisten AI untuk **QGIS 3.40–3.44+** (siap Qt5 & Qt6) yang dikembangkan oleh **APT.Spaces**. Anda bisa memakainya secara gratis tanpa langganan, baik lewat CLI agen lokal yang sudah login di komputer, API key sendiri, maupun model AI lokal yang berjalan offline.
 
 ---
 
 ## 1. Pemasangan & Membuka Panel
-- **Lewat ZIP rilis:** Pasang `dist\aigis-1.5.0.zip` dari *Plugins → Manage and Install Plugins → Install from ZIP*.
+- **Lewat ZIP rilis:** Pasang `dist\aigis-1.5.1.zip` dari *Plugins → Manage and Install Plugins → Install from ZIP*.
 - **Lewat tautan pengembangan (Windows):** Jalankan `powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1` untuk menautkan folder `aigis/` ke profil QGIS aktif Anda.
 - Aktifkan **AIGIS** di *Plugins → Manage and Install Plugins → Installed*.
 - Buka panel dengan mengklik ikon **AIGIS** di toolbar utama QGIS, menu *Plugins → AIGIS*, atau *View → Panels → AIGIS*. Panel tetap aman saat digabungkan ke tab bersama *Browser* atau *Processing Toolbox*.

@@ -14,7 +14,7 @@ except ImportError:  # pragma: no cover - Qt6 fallback
     PYQT_VERSION_STR = ""
 
 from ..storage.settings import load_config
-from ..utils.sanitize import sanitize_text
+from ..utils.sanitize import sanitize_text, to_plain_text
 
 GITHUB_NEW_ISSUE_URL = "https://github.com/apt-spaces/AIGIS/issues/new"
 
@@ -66,7 +66,7 @@ def collect_debug_info(backend_label: str = "", last_error: str = "") -> str:
         f"UI: lang={cfg.ui_language}, theme={cfg.ui_theme}, perm={cfg.permission_mode}"
     )
     if last_error:
-        trimmed_err = last_error.strip()[:1500]
+        trimmed_err = to_plain_text(last_error).strip()[:1500]
         lines.append("")
         lines.append("Last error:")
         lines.append(trimmed_err)

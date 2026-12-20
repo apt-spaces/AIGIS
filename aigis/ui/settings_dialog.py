@@ -1,16 +1,18 @@
 """Settings dialog with 5 tabs (General, CLI, API-Key, Users, Help), ? hints, and live i18n."""
 
 import html
+import os
 import re
 from typing import Optional
 
-from qgis.PyQt.QtCore import QPoint, QSize, Qt
+from qgis.PyQt.QtCore import QPoint, QSize, Qt, QTimer
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -30,6 +32,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from ..bridge.acp_client import resolve_cli_status
 from ..i18n.translator import SUPPORTED_LANGUAGES, JsonTranslator, resolve_language
 from ..llm.factory import create_adapter
 from ..storage.memory_store import MemoryStore
@@ -45,7 +48,8 @@ from ..storage.settings import (
     save_config,
 )
 from .icons import svg_icon
-from .theme import card_colors, dialog_stylesheet, is_dark
+from .notification_toast import notifications_enabled, set_notifications_enabled
+from .theme import card_colors, dialog_palette, dialog_stylesheet, is_dark
 
 
 def _N(text: str) -> str:
@@ -196,6 +200,7 @@ class SettingsDialog(QDialog):
         conn_file_path: str = "",
         parent=None,
         memory_store: Optional[MemoryStore] = None,
+        initial_tab: int = 0,
     ):
         super().__init__(parent)
         self.setObjectName("AigisSettingsDialog")
@@ -209,6 +214,7 @@ class SettingsDialog(QDialog):
         self._typed_keys: dict[str, str] = {}
         self._active_popup: Optional[_HintPopup] = None
         self._live_translator: Optional[JsonTranslator] = None
+        self._shown_once = False
 
         self.help_buttons: list[QPushButton] = []
         self.help_topics: list[tuple[QToolButton, QLabel]] = []
@@ -237,6 +243,8 @@ class SettingsDialog(QDialog):
         self._sync_live_translator()
         self.retranslate_ui()
         self.apply_theme()
+        if isinstance(initial_tab, int) and 0 <= initial_tab < self.tabs.count():
+            self.tabs.setCurrentIndex(initial_tab)
 
     def _t(self, text: str) -> str:
         """Translate *text* using the currently selected UI language inside the dialog."""
@@ -324,6 +332,13 @@ class SettingsDialog(QDialog):
         form.addRow(self.style_lbl, self._wrap_with_help(self.style_combo, "response_style", tab))
 
         layout.addLayout(form)
+
+        self.notify_complete_check = QCheckBox("", tab)
+        self.notify_complete_check.setObjectName("AigisNotifyCompleteCheck")
+        layout.addLayout(
+            self._wrap_with_help(self.notify_complete_check, "notify_on_complete", tab)
+        )
+
         layout.addStretch(1)
         self.tabs.addTab(tab, "General")
 
@@ -349,10 +364,19 @@ class SettingsDialog(QDialog):
         )
 
         self.cli_cmd_lbl = QLabel("", tab)
+        cmd_row = QHBoxLayout()
+        cmd_row.setContentsMargins(0, 0, 0, 0)
+        cmd_row.setSpacing(6)
         self.acp_cmd_edit = QLineEdit(tab)
+        self.acp_cmd_edit.textChanged.connect(self._refresh_cli_status)
+        cmd_row.addWidget(self.acp_cmd_edit, 1)
+        self.cli_browse_btn = QPushButton("", tab)
+        self.cli_browse_btn.setObjectName("AigisCliBrowseBtn")
+        self.cli_browse_btn.clicked.connect(self._on_browse_cli_command)
+        cmd_row.addWidget(self.cli_browse_btn)
         form.addRow(
             self.cli_cmd_lbl,
-            self._wrap_with_help(self.acp_cmd_edit, "cli_command", tab),
+            self._wrap_with_help(cmd_row, "cli_command", tab),
         )
 
         self.cli_args_lbl = QLabel("", tab)
@@ -361,6 +385,15 @@ class SettingsDialog(QDialog):
             self.cli_args_lbl,
             self._wrap_with_help(self.acp_args_edit, "cli_args", tab),
         )
+
+        self.cli_status_lbl = QLabel("", tab)
+        self.cli_status_value = QLabel("", tab)
+        self.cli_status_value.setObjectName("AigisCliStatusValue")
+        self.cli_status_value.setWordWrap(True)
+        self.cli_status_value.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        form.addRow(self.cli_status_lbl, self.cli_status_value)
 
         layout.addLayout(form)
         layout.addStretch(1)
@@ -589,6 +622,12 @@ class SettingsDialog(QDialog):
                 t("Applied to new prompts and sessions."),
                 t("Pick Normal for detailed explanations or Concise (Caveman) for short, direct answers."),
             ),
+            "notify_on_complete": (
+                t("Completion Notifications"),
+                t("Shows a lightweight pop-up toast when the AI finishes a response, encounters an error, or waits for permission."),
+                t("Enabled by default; non-blocking so it will not steal focus from QGIS."),
+                t("Uncheck if you prefer silent updates inside the AIGIS panel only."),
+            ),
             "cli_preset": (
                 t("CLI Preset"),
                 t("Selects a ready-to-run Local Agent CLI without filling commands manually."),
@@ -728,6 +767,9 @@ class SettingsDialog(QDialog):
         self.style_lbl.setText(t("Response Style:"))
         self.style_combo.setItemText(0, t("Normal"))
         self.style_combo.setItemText(1, t("Concise (Caveman)"))
+        self.notify_complete_check.setText(
+            t("Show pop-up notification when AI finishes or needs approval")
+        )
 
         self.cli_intro_lbl.setText(
             t("Use an AI CLI already signed in on your PC. Select a preset and leave Command blank for auto-detection.")
@@ -737,7 +779,10 @@ class SettingsDialog(QDialog):
         self.acp_cmd_edit.setPlaceholderText(
             t("Leave blank for auto-detected preset command")
         )
+        self.cli_browse_btn.setText(t("Browse…"))
         self.cli_args_lbl.setText(t("Arguments:"))
+        self.cli_status_lbl.setText(t("Detection Status:"))
+        self._refresh_cli_status()
 
         self.api_intro_lbl.setText(
             t("Use your own API key (Gemini, OpenAI, Anthropic) or connect offline via Ollama (http://localhost:11434/v1).")
@@ -787,11 +832,36 @@ class SettingsDialog(QDialog):
 
         self._refresh_help_topics()
 
-    def apply_theme(self) -> None:
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._shown_once:
+            self._shown_once = True
+            QTimer.singleShot(0, self.apply_theme)
+
+    def apply_theme(self, *_args) -> None:
         """Apply consistent Light/Dark styling across tabs, inputs, and ? buttons."""
         theme_override = str(self.theme_combo.currentData() or "auto")
         dark = is_dark(self, theme_override=theme_override)
-        self.setStyleSheet(dialog_stylesheet(dark, "AigisSettingsDialog"))
+        pal = dialog_palette(dark)
+        self.setPalette(pal)
+        qss = dialog_stylesheet(dark, "AigisSettingsDialog")
+        # Reset stylesheet first when unchanged so Qt forces full child repolish on reopen.
+        if self.styleSheet() == qss:
+            self.setStyleSheet("")
+        self.setStyleSheet(qss)
+        st = self.style()
+        if st is not None:
+            st.unpolish(self)
+            st.polish(self)
+            for child in self.findChildren(QWidget):
+                if child.parentWidget() is None:
+                    continue
+                child.setPalette(pal)
+                st.unpolish(child)
+                st.polish(child)
+        self.update()
+        if hasattr(self, "cli_status_value"):
+            self._refresh_cli_status()
         if hasattr(self, "help_topics"):
             self._refresh_help_topics()
 
@@ -806,21 +876,31 @@ class SettingsDialog(QDialog):
         else:
             self.radio_acp.setChecked(True)
 
+        self.lang_combo.blockSignals(True)
         idx_lang = self.lang_combo.findData(c.ui_language)
         if idx_lang >= 0:
             self.lang_combo.setCurrentIndex(idx_lang)
+        self.lang_combo.blockSignals(False)
 
+        self.theme_combo.blockSignals(True)
         idx_theme = self.theme_combo.findData(c.ui_theme)
         if idx_theme >= 0:
             self.theme_combo.setCurrentIndex(idx_theme)
+        self.theme_combo.blockSignals(False)
 
         idx_style = self.style_combo.findData(c.response_style)
         if idx_style >= 0:
             self.style_combo.setCurrentIndex(idx_style)
 
+        self.notify_complete_check.setChecked(notifications_enabled())
+
         norm_preset = normalize_acp_preset(c.acp_preset)
+        self.acp_preset_combo.blockSignals(True)
         self.acp_preset_combo.setCurrentText(norm_preset)
+        self.acp_preset_combo.blockSignals(False)
+        self.acp_cmd_edit.blockSignals(True)
         self.acp_cmd_edit.setText(c.acp_command)
+        self.acp_cmd_edit.blockSignals(False)
         self.acp_args_edit.setText(c.acp_args)
 
         self.provider_combo.blockSignals(True)
@@ -941,6 +1021,56 @@ class SettingsDialog(QDialog):
             _cmd, args = ACP_PRESETS[preset_name]
             self.acp_cmd_edit.setText("")
             self.acp_args_edit.setText(" ".join(args))
+        self._refresh_cli_status()
+
+    def _on_browse_cli_command(self) -> None:
+        current = self.acp_cmd_edit.text().strip()
+        start_dir = ""
+        if current and os.path.exists(current):
+            start_dir = os.path.dirname(current) if os.path.isfile(current) else current
+        if os.name == "nt":
+            file_filter = self._t("Executables (*.exe *.cmd *.bat);;All Files (*)")
+        else:
+            file_filter = self._t("All Files (*)")
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            self._t("Select CLI Executable"),
+            start_dir,
+            file_filter,
+        )
+        if path:
+            self.acp_cmd_edit.setText(path)
+            self._refresh_cli_status()
+
+    def _refresh_cli_status(self, *_args) -> None:
+        if not hasattr(self, "cli_status_value"):
+            return
+        preset = self.acp_preset_combo.currentText()
+        custom_cmd = self.acp_cmd_edit.text().strip()
+        status = resolve_cli_status(preset, custom_cmd)
+        theme_override = str(self.theme_combo.currentData() or "auto")
+        dark = is_dark(self, theme_override=theme_override)
+        u = card_colors(dark)["ui"]
+        if status.get("found"):
+            found_path = status.get("path") or status.get("command") or ""
+            self.cli_status_value.setText(
+                self._t("● Found: {0}").format(found_path)
+            )
+            self.cli_status_value.setStyleSheet(
+                f"color: {u['ok']}; font-size: 11px; font-weight: 600; "
+                "background: transparent; border: none;"
+            )
+        else:
+            target = status.get("command") or preset
+            self.cli_status_value.setText(
+                self._t(
+                    "✖ Not found ({0}). Install it, click Browse, or switch to another CLI / Direct API Key."
+                ).format(target)
+            )
+            self.cli_status_value.setStyleSheet(
+                f"color: {u['danger']}; font-size: 11px; font-weight: 600; "
+                "background: transparent; border: none;"
+            )
 
     def _on_provider_changed(self, provider: str) -> None:
         prev = self._last_provider
@@ -1079,6 +1209,7 @@ class SettingsDialog(QDialog):
             response_style=str(self.style_combo.currentData() or "normal"),
         )
         save_config(cfg)
+        set_notifications_enabled(self.notify_complete_check.isChecked())
         self._memory_store.set_auto_learn_enabled(self.auto_learn_check.isChecked())
         selected_slug = str(self.user_combo.currentData() or "").strip()
         self._memory_store.set_active_user(selected_slug)

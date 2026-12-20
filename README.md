@@ -45,9 +45,9 @@ Read the quick-start guide in your language:
 ## Installation
 
 ### Option 1: Install from ZIP (Recommended)
-1. Download or build `dist/aigis-1.5.0.zip`.
+1. Download or build `dist/aigis-1.5.1.zip`.
 2. Open QGIS and go to **Plugins → Manage and Install Plugins → Install from ZIP**.
-3. Pick `aigis-1.5.0.zip`, click **Install Plugin**, and enable **AIGIS** under **Installed**.
+3. Pick `aigis-1.5.1.zip`, click **Install Plugin**, and enable **AIGIS** under **Installed**.
 
 ### Option 2: Link Directly for Development (Windows)
 ```powershell

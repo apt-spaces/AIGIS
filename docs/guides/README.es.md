@@ -1,9 +1,9 @@
-# Guía rápida de AIGIS (v1.5.0)
+# Guía rápida de AIGIS (v1.5.1)
 
 AIGIS es un complemento de IA de código abierto creado por **APT.Spaces** para **QGIS 3.40–3.44+** (compatible con Qt5 y Qt6). Permite inspeccionar capas con autocompletado `@mention`, ejecutar herramientas de Processing, cargar mapas base, descargar datos de OpenStreetMap, consultar GeoPackage o PostGIS con SQL, diseñar composiciones en Print Layout Designer y guardar sus preferencias en perfiles `memory.md` por usuario.
 
 ## Instalación
-Descargue o genere `dist/aigis-1.5.0.zip`, abra QGIS → *Complementos → Administrar e instalar complementos → Instalar desde ZIP* y active **AIGIS**.
+Descargue o genere `dist/aigis-1.5.1.zip`, abra QGIS → *Complementos → Administrar e instalar complementos → Instalar desde ZIP* y active **AIGIS**.
 
 ## Uso básico
 - Pulse el icono de **AIGIS** en la barra de herramientas de QGIS o en la barra de **Print Layout Designer**; ambos paneles comparten el mismo backend, historial y contexto activo de diseño y Atlas.

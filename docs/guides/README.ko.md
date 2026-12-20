@@ -1,9 +1,9 @@
-# AIGIS 빠른 가이드 (v1.5.0)
+# AIGIS 빠른 가이드 (v1.5.1)
 
 AIGIS는 **APT.Spaces**가 만든 **QGIS 3.40–3.44+**(Qt5 및 Qt6 지원)용 오픈소스 AI 플러그인입니다. `@mention` 자동 완성으로 레이어를 확인하고, Processing 도구 실행, 배경지도 추가, OpenStreetMap 데이터 다운로드, GeoPackage 및 PostGIS SQL 조회, Print Layout Designer 작업, 다중 사용자 `memory.md` 프로필에 작업 환경 저장까지 QGIS 안에서 바로 처리할 수 있습니다.
 
 ## 설치 방법
-`dist/aigis-1.5.0.zip`을 다운로드하거나 빌드한 뒤, QGIS → *플러그인 → 플러그인 관리 및 설치 → ZIP으로 설치*에서 **AIGIS**를 활성화하세요.
+`dist/aigis-1.5.1.zip`을 다운로드하거나 빌드한 뒤, QGIS → *플러그인 → 플러그인 관리 및 설치 → ZIP으로 설치*에서 **AIGIS**를 활성화하세요.
 
 ## 사용 방법
 - QGIS 툴바 또는 **Print Layout Designer** 툴바의 **AIGIS** 아이콘을 클릭하세요(동일한 백엔드, 대화 기록, 활성 레이아웃 및 Atlas 컨텍스트를 공유합니다).

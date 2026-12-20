@@ -3,7 +3,7 @@
 import logging
 from typing import Optional
 
-from qgis.PyQt.QtGui import QPalette
+from qgis.PyQt.QtGui import QColor, QPalette
 from qgis.PyQt.QtWidgets import QApplication
 
 from ..storage.settings import load_config
@@ -461,21 +461,96 @@ def dock_stylesheet(dark: bool) -> str:
     """
 
 
+def dialog_palette(dark: bool) -> QPalette:
+    """Return an explicit Light/Dark QPalette so native styles never fall back to host colors."""
+    u = card_colors(dark)["ui"]
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor(u["surface"]))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor(u["text"]))
+    pal.setColor(QPalette.ColorRole.Base, QColor(u["surface"]))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor(u["panel"]))
+    pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(u["panel"]))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor(u["text"]))
+    pal.setColor(QPalette.ColorRole.Text, QColor(u["text"]))
+    pal.setColor(QPalette.ColorRole.Button, QColor(u["surface"]))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor(u["text"]))
+    pal.setColor(QPalette.ColorRole.BrightText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(u["accent"]))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    if hasattr(QPalette.ColorRole, "PlaceholderText"):
+        pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(u["muted"]))
+    return pal
+
+
+def toast_stylesheet(dark: bool, kind: str = "info") -> str:
+    """Return Light/Dark stylesheet for the floating AI completion notification toast."""
+    u = card_colors(dark)["ui"]
+    k = (kind or "info").strip().lower()
+    if k == "error":
+        accent = u["danger"]
+    elif k == "permission":
+        accent = u["warn"]
+    elif k == "success":
+        accent = u["ok"]
+    else:
+        accent = u["accent"]
+    return f"""
+    QFrame#AigisToast {{
+        background-color: {u['panel']};
+        color: {u['text']};
+        border: 1px solid {u['border']};
+        border-left: 4px solid {accent};
+        border-radius: 10px;
+    }}
+    QFrame#AigisToast QLabel#AigisToastTitle {{
+        color: {u['text']};
+        font-size: 12px;
+        font-weight: 700;
+        background: transparent;
+        border: none;
+    }}
+    QFrame#AigisToast QLabel#AigisToastBody {{
+        color: {u['muted']};
+        font-size: 11px;
+        background: transparent;
+        border: none;
+    }}
+    QFrame#AigisToast QPushButton#AigisToastClose {{
+        background: transparent;
+        color: {u['muted']};
+        border: none;
+        border-radius: 6px;
+        min-width: 20px;
+        max-width: 20px;
+        min-height: 20px;
+        max-height: 20px;
+        padding: 0px;
+        font-size: 12px;
+        font-weight: 700;
+    }}
+    QFrame#AigisToast QPushButton#AigisToastClose:hover {{
+        background-color: {u['ghost_hover']};
+        color: {u['text']};
+    }}
+    """
+
+
 def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
     """Return consistent Light/Dark stylesheet for AIGIS dialogs and child controls."""
     u = card_colors(dark)["ui"]
+    r = f"QDialog#{root}"
     return f"""
-    QDialog#{root}, QMessageBox, QInputDialog {{
+    {r}, QMessageBox, QInputDialog {{
         background-color: {u['surface']};
         color: {u['text']};
     }}
-    QTabWidget::pane {{
+    {r} QTabWidget::pane {{
         background-color: {u['panel']};
         border: 1px solid {u['border']};
         border-radius: 8px;
         padding: 8px;
     }}
-    QTabBar::tab {{
+    {r} QTabBar::tab {{
         background-color: {u['surface']};
         color: {u['muted']};
         border: 1px solid {u['border']};
@@ -488,44 +563,45 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
         font-size: 11.5px;
         font-weight: 600;
     }}
-    QTabBar::tab:hover {{
+    {r} QTabBar::tab:hover {{
         color: {u['text']};
     }}
-    QTabBar::tab:selected {{
+    {r} QTabBar::tab:selected {{
         background-color: {u['panel']};
         color: {u['accent']};
         border-top: 2px solid {u['accent']};
     }}
-    QTabWidget QStackedWidget > QWidget,
-    QScrollArea,
-    QScrollArea > QWidget > QWidget {{
+    {r} QTabWidget QStackedWidget > QWidget,
+    {r} QScrollArea,
+    {r} QScrollArea > QWidget > QWidget {{
         background: transparent;
         border: none;
     }}
-    QLabel, QCheckBox, QRadioButton {{
+    {r} QLabel, {r} QCheckBox, {r} QRadioButton,
+    QMessageBox QLabel, QInputDialog QLabel {{
         color: {u['text']};
         background: transparent;
         font-size: 11.5px;
     }}
-    QLabel#AigisSettingsSubtitle {{
+    {r} QLabel#AigisSettingsSubtitle {{
         color: {u['muted']};
         font-size: 11px;
         margin-bottom: 4px;
     }}
-    QRadioButton, QCheckBox {{
+    {r} QRadioButton, {r} QCheckBox {{
         spacing: 7px;
     }}
-    QRadioButton::indicator {{
+    {r} QRadioButton::indicator {{
         width: 14px;
         height: 14px;
         border-radius: 7px;
         border: 1.5px solid {u['border']};
         background-color: {u['surface']};
     }}
-    QRadioButton::indicator:hover {{
+    {r} QRadioButton::indicator:hover {{
         border-color: {u['accent']};
     }}
-    QRadioButton::indicator:checked {{
+    {r} QRadioButton::indicator:checked {{
         border: 1.5px solid {u['accent']};
         background-color: qradialgradient(
             cx: 0.5, cy: 0.5, radius: 0.45, fx: 0.5, fy: 0.5,
@@ -533,21 +609,23 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
             stop: 0.52 {u['accent']}, stop: 1 {u['accent']}
         );
     }}
-    QCheckBox::indicator {{
+    {r} QCheckBox::indicator {{
         width: 14px;
         height: 14px;
         border-radius: 4px;
         border: 1.5px solid {u['border']};
         background-color: {u['surface']};
     }}
-    QCheckBox::indicator:hover {{
+    {r} QCheckBox::indicator:hover {{
         border-color: {u['accent']};
     }}
-    QCheckBox::indicator:checked {{
+    {r} QCheckBox::indicator:checked {{
         border: 1.5px solid {u['accent']};
         background-color: {u['accent']};
     }}
-    QLineEdit, QPlainTextEdit, QTextBrowser, QComboBox, QDoubleSpinBox, QSpinBox {{
+    {r} QLineEdit, {r} QPlainTextEdit, {r} QTextBrowser,
+    {r} QComboBox, {r} QDoubleSpinBox, {r} QSpinBox,
+    QInputDialog QLineEdit {{
         background-color: {u['surface']};
         color: {u['text']};
         border: 1px solid {u['border']};
@@ -557,24 +635,25 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
         selection-background-color: {u['accent']};
         selection-color: #FFFFFF;
     }}
-    QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus {{
+    {r} QLineEdit:focus, {r} QPlainTextEdit:focus, {r} QComboBox:focus,
+    {r} QDoubleSpinBox:focus, {r} QSpinBox:focus {{
         border-color: {u['accent']};
     }}
-    QComboBox::drop-down {{
+    {r} QComboBox::drop-down {{
         subcontrol-origin: padding;
         subcontrol-position: center right;
         width: 20px;
         border: none;
         background: transparent;
     }}
-    QComboBox::down-arrow {{
+    {r} QComboBox::down-arrow {{
         width: 0px;
         height: 0px;
         border-left: 4px solid transparent;
         border-right: 4px solid transparent;
         border-top: 5px solid {u['muted']};
     }}
-    QComboBox QAbstractItemView {{
+    {r} QComboBox QAbstractItemView {{
         background-color: {u['panel']};
         color: {u['text']};
         border: 1px solid {u['border']};
@@ -583,34 +662,34 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
         outline: none;
         padding: 2px;
     }}
-    QSpinBox::up-button, QSpinBox::down-button,
-    QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+    {r} QSpinBox::up-button, {r} QSpinBox::down-button,
+    {r} QDoubleSpinBox::up-button, {r} QDoubleSpinBox::down-button {{
         background-color: {u['surface']};
         border-left: 1px solid {u['border']};
         width: 16px;
     }}
-    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    {r} QSpinBox::up-arrow, {r} QDoubleSpinBox::up-arrow {{
         width: 0px;
         height: 0px;
         border-left: 3px solid transparent;
         border-right: 3px solid transparent;
         border-bottom: 4px solid {u['muted']};
     }}
-    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    {r} QSpinBox::down-arrow, {r} QDoubleSpinBox::down-arrow {{
         width: 0px;
         height: 0px;
         border-left: 3px solid transparent;
         border-right: 3px solid transparent;
         border-top: 4px solid {u['muted']};
     }}
-    QListWidget {{
+    {r} QListWidget {{
         background-color: {u['panel']};
         color: {u['text']};
         border: 1px solid {u['border']};
         border-radius: 6px;
         font-size: 11.5px;
     }}
-    QPushButton {{
+    {r} QPushButton, QMessageBox QPushButton, QInputDialog QPushButton {{
         background-color: {u['surface']};
         color: {u['text']};
         border: 1px solid {u['border']};
@@ -618,19 +697,27 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
         padding: 4px 12px;
         font-size: 11.5px;
     }}
-    QPushButton:hover {{
+    {r} QPushButton:hover, QMessageBox QPushButton:hover, QInputDialog QPushButton:hover {{
         background-color: {u['ghost_hover']};
         border-color: {u['accent']};
     }}
-    QPushButton:disabled {{
+    {r} QPushButton:disabled {{
         color: {u['muted']};
         border-color: {u['border']};
     }}
-    QDialogButtonBox QPushButton {{
+    {r} QDialogButtonBox QPushButton {{
+        background-color: {u['surface']};
+        color: {u['text']};
+        border: 1px solid {u['border']};
+        border-radius: 6px;
         min-width: 72px;
         padding: 5px 14px;
     }}
-    QPushButton#AigisHelpBtn {{
+    {r} QDialogButtonBox QPushButton:hover {{
+        background-color: {u['ghost_hover']};
+        border-color: {u['accent']};
+    }}
+    {r} QPushButton#AigisHelpBtn {{
         background-color: {u['surface']};
         color: {u['muted']};
         border: 1px solid {u['border']};
@@ -643,12 +730,12 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
         min-height: 20px;
         max-height: 20px;
     }}
-    QPushButton#AigisHelpBtn:hover {{
+    {r} QPushButton#AigisHelpBtn:hover {{
         background-color: {u['accent_soft']};
         color: {u['accent']};
         border-color: {u['accent']};
     }}
-    QToolButton#AigisHelpTopicBtn {{
+    {r} QToolButton#AigisHelpTopicBtn {{
         background-color: {u['surface']};
         color: {u['text']};
         border: 1px solid {u['border']};
@@ -658,31 +745,31 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
         font-weight: 600;
         text-align: left;
     }}
-    QToolButton#AigisHelpTopicBtn:hover {{
+    {r} QToolButton#AigisHelpTopicBtn:hover {{
         background-color: {u['ghost_hover']};
         border-color: {u['accent']};
     }}
-    QToolButton#AigisHelpTopicBtn:checked {{
+    {r} QToolButton#AigisHelpTopicBtn:checked {{
         background-color: {u['accent_soft']};
         border-color: {u['accent']};
         color: {u['accent']};
     }}
-    QScrollBar:vertical {{
+    {r} QScrollBar:vertical {{
         background: transparent;
         width: 7px;
         margin: 2px 0px 2px 0px;
     }}
-    QScrollBar::handle:vertical {{
+    {r} QScrollBar::handle:vertical {{
         background: {u['scroll']};
         min-height: 24px;
         border-radius: 3px;
     }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
-    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    {r} QScrollBar::add-line:vertical, {r} QScrollBar::sub-line:vertical,
+    {r} QScrollBar::add-page:vertical, {r} QScrollBar::sub-page:vertical {{
         background: transparent;
         height: 0px;
     }}
-    QToolTip {{
+    {r} QToolTip {{
         background-color: {u['panel']};
         color: {u['text']};
         border: 1px solid {u['border']};

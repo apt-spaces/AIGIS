@@ -226,3 +226,46 @@ def save_cached_models(
         )
     except Exception as exc:
         _LOGGER.debug("Failed saving cached models: %s", exc)
+
+
+def load_effort_level(cache_key: Optional[str] = None) -> str:
+    """Load the persisted reasoning/effort level ID scoped to the active backend."""
+    key = cache_key or model_cache_key()
+    s = QgsSettings()
+    raw_map = str(s.value("aigis/effort_by_backend_json", "", type=str) or "")
+    if not raw_map:
+        return ""
+    try:
+        parsed = json.loads(raw_map)
+        if isinstance(parsed, dict):
+            return str(parsed.get(key) or "").strip()
+    except Exception as exc:
+        _LOGGER.debug("Failed loading effort level map: %s", exc)
+    return ""
+
+
+def save_effort_level(effort_id: str, cache_key: Optional[str] = None) -> None:
+    """Persist the selected reasoning/effort level ID scoped to the active backend."""
+    key = cache_key or model_cache_key()
+    s = QgsSettings()
+    data: dict = {}
+    raw_map = str(s.value("aigis/effort_by_backend_json", "", type=str) or "")
+    if raw_map:
+        try:
+            parsed = json.loads(raw_map)
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {}
+    cleaned = (effort_id or "").strip()
+    if cleaned:
+        data[key] = cleaned
+    else:
+        data.pop(key, None)
+    try:
+        s.setValue(
+            "aigis/effort_by_backend_json",
+            json.dumps(data, ensure_ascii=False),
+        )
+    except Exception as exc:
+        _LOGGER.debug("Failed saving effort level map: %s", exc)

@@ -1,9 +1,9 @@
-# AIGIS クイックガイド (v1.5.0)
+# AIGIS クイックガイド (v1.5.1)
 
 AIGIS は **APT.Spaces** 開発の **QGIS 3.40–3.44+**（Qt5 / Qt6 対応）向けオープンソース AI プラグインです。`@mention` 補完によるレイヤ確認、Processing 実行、背景地図の追加、OpenStreetMap データ取得、GeoPackage / PostGIS の SQL クエリ、Print Layout Designer 上でのレイアウト作成、マルチユーザー `memory.md` プロファイルへの作業設定保存に対応しています。
 
 ## インストール
-`dist/aigis-1.5.0.zip` をダウンロードまたはビルドし、QGIS → *プラグイン → プラグインの管理とインストール → ZIP からインストール* から **AIGIS** を有効化してください。
+`dist/aigis-1.5.1.zip` をダウンロードまたはビルドし、QGIS → *プラグイン → プラグインの管理とインストール → ZIP からインストール* から **AIGIS** を有効化してください。
 
 ## 使い方
 - QGIS ツールバーまたは **Print Layout Designer** ツールバーの **AIGIS** アイコンをクリックします（同じバックエンド・履歴と、アクティブなレイアウト／Atlas コンテキストを共有します）。

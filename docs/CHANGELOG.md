@@ -1,5 +1,14 @@
 # Riwayat Perubahan (Changelog) AIGIS
 
+## v1.5.1 (2026-12-20)
+- **Dark Theme konsisten saat Settings dibuka ulang:** `SettingsDialog` kini menyinkronkan palet dan stylesheet bertarget `QDialog` beserta pembaruan ulang (`unpolish`/`polish`) saat jendela ditampilkan. Label, radio button, combo box, tombol `?`, dan tombol `OK`/`Cancel` tetap mengikuti tema Gelap maupun Terang setiap kali dialog dibuka lagi.
+- **Notifikasi pop-up saat AI selesai atau butuh izin:** Menambahkan toast ringan bertema Terang/Gelap yang muncul ketika AI menyelesaikan jawaban, mengalami galat, atau menunggu persetujuan. Notifikasi tidak mengambil fokus dari jendela QGIS, bisa diklik untuk langsung menyorot panel AIGIS, dan dapat dimatikan lewat **Settings → General**.
+- **Fallback tangkapan layar ACP lebih luas:** Deteksi galat lampiran gambar di klien ACP kini juga menangkap pesan yang menyebut `media`, `attachment`, atau `pending question`, lalu otomatis mengirim ulang sebagai teks biasa beserta path file gambar sementara agar alur percakapan tidak terputus.
+- **Pilihan Effort / Reasoning di menu model:** Submenu **Effort / Reasoning** pada pemilih model sekarang meneruskan pilihan ke backend ACP (`session/set_config_option` maupun varian model) dan BYOK, menyimpannya per backend, serta langsung memperbarui label tombol model di panel chat.
+- **Riwayat pemakaian Context Window tersimpan per sesi:** Jumlah token dan status estimasi kini dicatat di `aigis.db` (dengan migrasi skema otomatis untuk basis data lama). Saat pengguna membuka ulang sesi lama dari History, indikator context window memulihkan nilai terakhir atau menghitung ulang dari pesan tersimpan, tidak lagi kembali ke 0%.
+- **Integrasi Print Layout Designer di QGIS 3.44+:** Memperbaiki pemasangan ikon toolbar, entri menu, dan `AigisLayoutDock` untuk jendela Print Layout yang dibuka sebelum maupun sesudah plugin dimuat. Panel di dalam designer berbagi backend, riwayat, serta jurnal Undo yang sama dengan panel utama, membawa konteks nama layout dan status Atlas aktif, dan bersih dilepas saat jendela ditutup atau plugin di-unload.
+- **Deteksi CLI Windows, pemilih file Browse, dan sanitasi teks galat:** Pencarian CLI di Windows kini memeriksa `PATH` Registry (User dan System) serta direktori instalasi umum dengan ekstensi `.exe`, `.cmd`, dan `.bat`. Tab **Settings → CLI** menampilkan status deteksi langsung beserta tombol **Browse…**, kartu galat CLI tidak ditemukan menyediakan tombol **Open Settings → CLI**, dan tanda markdown mentah (`**...**`) dibersihkan dari teks polos di galat, toast, serta **Copy Debug Info** / **Report a Bug**.
+
 ## v1.5.0 (2026-12-13)
 - **Perbaikan Kritis Panel, Shortcut, & Direktori Sementara:**
   - Memutus loop sinyal `toggled` / `visibilityChanged` di `aigis/plugin.py` agar panel AIGIS tidak lagi menghilang permanen saat digabungkan ke tab bersama *Browser* atau *Processing Toolbox*.

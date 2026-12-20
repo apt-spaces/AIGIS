@@ -12,9 +12,11 @@ from ..storage.secrets import get_api_key
 from ..storage.settings import (
     load_cached_models,
     load_config,
+    load_effort_level,
     model_cache_key,
     save_cached_models,
     save_config,
+    save_effort_level,
 )
 from ..tools.executor import ToolExecutor
 from .prompts import build_system_prompt
@@ -358,6 +360,7 @@ class ByokAgent(QObject):
     contextUsageUpdated = pyqtSignal(int, bool)
     contextCompacted = pyqtSignal()
     modelsUpdated = pyqtSignal(list, str)
+    effortUpdated = pyqtSignal(list, str)
 
     _startWorkerTurn = pyqtSignal(object, list, object, object, str, float, int, int)
     _startFetchModels = pyqtSignal(object, str, str)
@@ -376,6 +379,8 @@ class ByokAgent(QObject):
         self._adapter: Optional[LlmAdapter] = None
         self._model = ""
         self._available_models: list[dict] = []
+        self._effort = ""
+        self._available_efforts: list[dict] = []
         self._temperature = 0.2
         self._max_steps = 25
         self._compact_threshold = 60000
@@ -408,6 +413,48 @@ class ByokAgent(QObject):
     @property
     def is_running(self) -> bool:
         return self._adapter is not None
+
+    @property
+    def current_model_id(self) -> str:
+        return self._model
+
+    @property
+    def available_models(self) -> list[dict]:
+        return list(self._available_models)
+
+    @property
+    def current_effort(self) -> str:
+        return self._effort
+
+    @property
+    def available_efforts(self) -> list[dict]:
+        return list(self._available_efforts)
+
+    @staticmethod
+    def _efforts_for_model(model_id: str) -> list[dict]:
+        low = (model_id or "").strip().lower()
+        reasoning_prefixes = (
+            "o1",
+            "o3",
+            "o4",
+            "gpt-5",
+            "codex",
+            "claude-3-7",
+            "claude-3.7",
+            "claude-4",
+            "claude-sonnet-4",
+            "claude-opus-4",
+            "gemini-2.5",
+            "gemini-3",
+            "deepseek-r1",
+        )
+        if any(tok in low for tok in reasoning_prefixes):
+            return [
+                {"id": "low", "name": "Low"},
+                {"id": "medium", "name": "Medium"},
+                {"id": "high", "name": "High"},
+            ]
+        return []
 
     def _set_status(self, status: str) -> None:
         self._status = status
@@ -495,9 +542,18 @@ class ByokAgent(QObject):
             elif self._available_models:
                 self._model = self._available_models[0]["id"]
 
+        self._available_efforts = self._efforts_for_model(self._model)
+        saved_effort = load_effort_level(cache_key)
+        if self._available_efforts:
+            valid_ids = {e["id"] for e in self._available_efforts}
+            self._effort = saved_effort if saved_effort in valid_ids else "medium"
+        else:
+            self._effort = ""
+
         model_label = self._model or "(no model)"
         self.connectedInfo.emit(f"BYOK • {cfg.byok_provider} • {model_label}")
         self.modelsUpdated.emit(list(self._available_models), self._model)
+        self.effortUpdated.emit(list(self._available_efforts), self._effort)
         self._set_status("ready")
 
         if len(self._available_models) <= 1 and (bool(api_key) or bool(cfg.byok_base_url.strip())):
@@ -531,8 +587,30 @@ class ByokAgent(QObject):
         if not any(m.get("id") == target for m in self._available_models):
             self._available_models.append({"id": target, "name": target})
         save_cached_models(self._available_models, target, model_cache_key(cfg))
+        self._available_efforts = self._efforts_for_model(target)
+        saved_effort = load_effort_level(model_cache_key(cfg))
+        if self._available_efforts:
+            valid_ids = {e["id"] for e in self._available_efforts}
+            self._effort = saved_effort if saved_effort in valid_ids else "medium"
+        else:
+            self._effort = ""
         self.connectedInfo.emit(f"BYOK • {cfg.byok_provider} • {target}")
         self.modelsUpdated.emit(list(self._available_models), target)
+        self.effortUpdated.emit(list(self._available_efforts), self._effort)
+
+    def set_effort(self, effort_id: str) -> None:
+        """Persist and apply the selected reasoning/effort level for BYOK."""
+        target = (effort_id or "").strip().lower()
+        if not target:
+            return
+        self._effort = target
+        save_effort_level(target, model_cache_key())
+        self.effortUpdated.emit(list(self._available_efforts), self._effort)
+
+    def restore_context_tokens(self, tokens: int, is_estimated: bool = True) -> None:
+        """Emit restored context window token usage when reopening a History session."""
+        tok_val = max(0, int(tokens or 0))
+        self.contextUsageUpdated.emit(tok_val, bool(is_estimated))
 
     def refresh_system_prompt(self) -> None:
         """Rebuild the leading system message with current style and user memory."""

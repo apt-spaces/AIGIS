@@ -31,7 +31,9 @@ class HistoryStore:
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
                     backend TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    context_tokens INTEGER NOT NULL DEFAULT 0,
+                    context_is_estimated INTEGER NOT NULL DEFAULT 1
                 )
                 """
             )
@@ -47,6 +49,19 @@ class HistoryStore:
                 )
                 """
             )
+            # Safe schema migration for pre-v1.5.1 databases
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            if "context_tokens" not in cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0"
+                )
+            if "context_is_estimated" not in cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN context_is_estimated INTEGER NOT NULL DEFAULT 1"
+                )
             conn.commit()
 
     def new_session(self, title: str, backend: str = "acp") -> str:
@@ -75,10 +90,58 @@ class HistoryStore:
         """Return recent sessions ordered newest first."""
         with closing(self._connect()) as conn:
             rows = conn.execute(
-                "SELECT id, title, backend, created_at FROM sessions ORDER BY created_at DESC LIMIT ?",
+                "SELECT id, title, backend, created_at, context_tokens, context_is_estimated "
+                "FROM sessions ORDER BY created_at DESC LIMIT ?",
                 (int(limit),),
             ).fetchall()
-        return [dict(r) for r in rows]
+        result: list[dict] = []
+        for r in rows:
+            item = dict(r)
+            item["context_tokens"] = max(0, int(item.get("context_tokens") or 0))
+            item["context_is_estimated"] = bool(item.get("context_is_estimated", 1))
+            result.append(item)
+        return result
+
+    def update_session_context(
+        self, session_id: str, tokens: int, is_estimated: bool = True
+    ) -> None:
+        """Persist the latest context window token count and estimation flag for a session."""
+        if not session_id:
+            return
+        tok_val = max(0, int(tokens or 0))
+        est_flag = 1 if is_estimated else 0
+        with closing(self._connect()) as conn:
+            conn.execute(
+                "UPDATE sessions SET context_tokens = ?, context_is_estimated = ? WHERE id = ?",
+                (tok_val, est_flag, session_id),
+            )
+            conn.commit()
+
+    def estimate_session_tokens(self, session_id: str) -> int:
+        """Recompute an estimated token count (~4 chars/token) from all messages in *session_id*."""
+        if not session_id:
+            return 0
+        rows = self.get_messages(session_id)
+        total_chars = sum(len((r.get("content") or "")) for r in rows)
+        if total_chars <= 0:
+            return 0
+        return max(1, total_chars // 4)
+
+    def get_session_context(self, session_id: str) -> tuple[int, bool]:
+        """Return (tokens, is_estimated) for *session_id*, recomputing from messages if unset."""
+        if not session_id:
+            return 0, True
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT context_tokens, context_is_estimated FROM sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is not None:
+            stored_tokens = max(0, int(row["context_tokens"] or 0))
+            if stored_tokens > 0:
+                return stored_tokens, bool(row["context_is_estimated"])
+        estimated = self.estimate_session_tokens(session_id)
+        return estimated, True
 
     def get_messages(self, session_id: str) -> list[dict]:
         """Return all messages in *session_id* ordered chronologically."""

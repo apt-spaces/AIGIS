@@ -1,4 +1,4 @@
-"""Render pixel-accurate screenshots of AIGIS v1.5.0 UI/UX into docs/screenshots/."""
+"""Render pixel-accurate screenshots of AIGIS v1.5.1 UI/UX into docs/screenshots/."""
 
 import os
 import sys
@@ -21,6 +21,7 @@ from aigis.ui.history_dialog import HistoryDialog
 from aigis.ui.image_card import ImagePreviewCard
 from aigis.ui.image_preview_dialog import ImagePreviewDialog
 from aigis.ui.message_card import MessageCard
+from aigis.ui.notification_toast import NotificationToast
 from aigis.ui.permission_card import PermissionCard
 from aigis.ui.settings_dialog import SettingsDialog
 from aigis.ui.step_card import StepCard, TurnStepsGroup
@@ -182,6 +183,17 @@ def main() -> None:
 
             sdlg.tabs.setCurrentIndex(1)  # CLI tab + open ? hint popup for cli_preset
             sdlg.show()
+            with patch(
+                "aigis.ui.settings_dialog.resolve_cli_status",
+                return_value={
+                    "found": True,
+                    "path": r"C:\Program Files\Antigravity\bin\agy.exe",
+                    "command": "agy",
+                    "preset": "Antigravity",
+                    "is_custom": False,
+                },
+            ):
+                sdlg._refresh_cli_status()
             for _ in range(4):
                 app.processEvents()
             cli_btn = next(
@@ -427,6 +439,52 @@ def main() -> None:
             _grab(img_dlg, app, os.path.join(out_dir, "14_image_preview_dialog.png"))
             img_dlg.close()
             img_dlg.deleteLater()
+
+            # 18 & 19: v1.5.1 Dark SettingsDialog reopened fresh + Settings -> CLI detection status & Browse
+            settings.setValue("aigis/ui_theme", "dark")
+            settings.setValue("aigis/ui_language", "en")
+            sdlg_dark = SettingsDialog(initial_tab=0)
+            sdlg_dark.resize(580, 480)
+            _grab(sdlg_dark, app, os.path.join(out_dir, "18_settings_dark_reopened.png"))
+
+            sdlg_dark.tabs.setCurrentIndex(1)  # CLI tab with real-time status & Browse button
+            with patch(
+                "aigis.ui.settings_dialog.resolve_cli_status",
+                return_value={
+                    "found": True,
+                    "path": r"C:\Program Files\GitHub Copilot CLI\copilot.exe",
+                    "command": "copilot",
+                    "preset": "GitHub Copilot",
+                    "is_custom": False,
+                },
+            ):
+                sdlg_dark._refresh_cli_status()
+            _grab(sdlg_dark, app, os.path.join(out_dir, "19_settings_cli_status_dark.png"))
+            sdlg_dark.close()
+            sdlg_dark.deleteLater()
+
+            # 20 & 21: v1.5.1 NotificationToast (Light & Dark)
+            settings.setValue("aigis/ui_theme", "light")
+            toast_light = NotificationToast(
+                title="AIGIS finished",
+                body="Buffer 50m layer created (92 features, EPSG:32650).",
+                kind="success",
+                timeout_ms=0,
+            )
+            _grab(toast_light, app, os.path.join(out_dir, "20_toast_light.png"))
+            toast_light.close()
+            toast_light.deleteLater()
+
+            settings.setValue("aigis/ui_theme", "dark")
+            toast_dark = NotificationToast(
+                title="AIGIS needs approval",
+                body="remove_layer [destructive] — waiting for confirmation.",
+                kind="permission",
+                timeout_ms=0,
+            )
+            _grab(toast_dark, app, os.path.join(out_dir, "21_toast_dark.png"))
+            toast_dark.close()
+            toast_dark.deleteLater()
         finally:
             settings.setValue("aigis/ui_theme", orig_theme)
             settings.setValue("aigis/ui_language", orig_lang)

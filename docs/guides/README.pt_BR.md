@@ -1,9 +1,9 @@
-# Guia rápido do AIGIS (v1.5.0)
+# Guia rápido do AIGIS (v1.5.1)
 
 O AIGIS é um plugin de IA de código aberto criado pela **APT.Spaces** para o **QGIS 3.40–3.44+** (compatível com Qt5 e Qt6). Com ele, você inspeciona camadas usando autocompletar `@mention`, executa ferramentas do Processing, adiciona mapas base, baixa dados do OpenStreetMap, consulta GeoPackage ou PostGIS com SQL, trabalha direto no Print Layout Designer e salva suas preferências em perfis multiusuário `memory.md`.
 
 ## Instalação
-Baixe ou gere `dist/aigis-1.5.0.zip`, abra o QGIS → *Complementos → Gerenciar e Instalar Complementos → Instalar a partir de um ZIP* e ative o **AIGIS**.
+Baixe ou gere `dist/aigis-1.5.1.zip`, abra o QGIS → *Complementos → Gerenciar e Instalar Complementos → Instalar a partir de um ZIP* e ative o **AIGIS**.
 
 ## Como usar
 - Clique no ícone do **AIGIS** na barra de ferramentas do QGIS ou na barra do **Print Layout Designer** — os dois painéis compartilham o mesmo backend, histórico e contexto ativo de layout e Atlas.

@@ -44,16 +44,20 @@ from ..storage.context_limits import (
 from ..storage.settings import (
     load_cached_models,
     load_config,
+    load_effort_level,
     model_cache_key,
     save_cached_models,
+    save_effort_level,
     set_permission_mode,
 )
 from ..tools.core_mutate import copy_and_load_file
+from ..utils.sanitize import to_plain_text
 from .bug_report import build_issue_url, collect_debug_info
 from .icons import brand_pixmap, svg_icon
 from .image_card import ImagePreviewCard
 from .image_preview_dialog import ClickableLabel, ImagePreviewDialog
 from .message_card import MessageCard
+from .notification_toast import show_notification_toast
 from .permission_card import PermissionCard
 from .step_card import StepCard, TurnStepsGroup
 from .theme import card_colors, dock_stylesheet, is_dark, menu_stylesheet
@@ -236,6 +240,7 @@ class AigisDock(QgsDockWidget):
     """Dockable panel housing the modern AIGIS chat feed, collapsible step groups, and composer."""
 
     settingsRequested = pyqtSignal()
+    settingsTabRequested = pyqtSignal(int)
     historyRequested = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -269,6 +274,8 @@ class AigisDock(QgsDockWidget):
         self._quoted_text = ""
         self._models_list: list[dict] = []
         self._current_model_id = ""
+        self._effort_options: list[dict] = []
+        self._current_effort_id = ""
         self._permission_mode = load_config().permission_mode
         self._staged_attachments: list[dict] = []
         self._current_assistant_card: Optional[MessageCard] = None
@@ -964,6 +971,7 @@ class AigisDock(QgsDockWidget):
                 ("contextUsageUpdated", self._on_context_usage_updated),
                 ("contextCompacted", self._on_context_compacted),
                 ("modelsUpdated", self._on_models_updated),
+                ("effortUpdated", self._on_effort_updated),
             ):
                 if hasattr(self._backend, attr):
                     try:
@@ -976,6 +984,8 @@ class AigisDock(QgsDockWidget):
         self._token_usage = (0, 0)
         self._context_tokens = 0
         self._context_estimated = load_config().backend != "byok"
+        self._effort_options = []
+        self._current_effort_id = load_effort_level(model_cache_key())
         self._load_initial_cached_models()
         self._refresh_usage_label()
         self._sync_permission_button()
@@ -997,6 +1007,13 @@ class AigisDock(QgsDockWidget):
             backend.contextCompacted.connect(self._on_context_compacted)
         if hasattr(backend, "modelsUpdated"):
             backend.modelsUpdated.connect(self._on_models_updated)
+        if hasattr(backend, "effortUpdated"):
+            backend.effortUpdated.connect(self._on_effort_updated)
+        if hasattr(backend, "available_efforts") and backend.available_efforts:
+            self._on_effort_updated(
+                list(backend.available_efforts),
+                str(getattr(backend, "current_effort", "") or self._current_effort_id),
+            )
 
     def _on_models_updated(
         self, models: list, current_id: str, persist: bool = True
@@ -1031,24 +1048,79 @@ class AigisDock(QgsDockWidget):
         if self.model_combo.count() == 0:
             self.model_combo.addItem(self.tr("Default model"), "")
             self.model_combo.setEnabled(False)
-            self.model_button.setText(self.tr("Default model ▾"))
-            self.model_button.setEnabled(False)
+            self.model_button.setEnabled(len(self._effort_options) > 1)
         else:
             idx = self.model_combo.findData(target_id)
             if idx >= 0:
                 self.model_combo.setCurrentIndex(idx)
-            label = self.model_combo.currentText() or target_id
-            self.model_button.setText(f"{label} ▾")
-            has_choices = self.model_combo.count() > 1
-            self.model_combo.setEnabled(has_choices)
+            has_choices = self.model_combo.count() > 1 or len(self._effort_options) > 1
+            self.model_combo.setEnabled(self.model_combo.count() > 1)
             self.model_button.setEnabled(has_choices)
             if persist:
                 save_cached_models(clean_models, target_id, model_cache_key())
         self.model_combo.blockSignals(False)
+        self._update_model_button_label()
         self._refresh_usage_label()
 
-    def _on_model_button_clicked(self) -> None:
+    def _effort_display_name(self, effort_id: str) -> str:
+        eid = (effort_id or "").strip()
+        if not eid:
+            return ""
+        for opt in self._effort_options:
+            if str(opt.get("id") or "").strip().lower() == eid.lower():
+                return str(opt.get("name") or eid).strip()
+        low = eid.lower()
+        if low in ("xhigh", "extra_high", "extra high"):
+            return "Extra High"
+        return eid.replace("_", " ").title()
+
+    def _update_model_button_label(self) -> None:
         if not self._models_list:
+            base = self.tr("Default model")
+        else:
+            base = (self.model_combo.currentText() or self._current_model_id or self.tr("Default model")).strip()
+        if self._current_effort_id and not _EFFORT_RE.match(base):
+            eff_name = self._effort_display_name(self._current_effort_id)
+            if eff_name:
+                self.model_button.setText(f"{base} ({eff_name}) ▾")
+                return
+        self.model_button.setText(f"{base} ▾")
+
+    def _on_effort_updated(self, options: list, current_effort_id: str) -> None:
+        clean_opts: list[dict] = []
+        seen: set[str] = set()
+        for opt in options or []:
+            if isinstance(opt, dict):
+                oid = str(opt.get("id") or "").strip()
+                oname = str(opt.get("name") or oid).strip()
+                if oid and oid.lower() not in seen:
+                    seen.add(oid.lower())
+                    clean_opts.append({"id": oid, "name": oname})
+        self._effort_options = clean_opts
+        if current_effort_id:
+            self._current_effort_id = str(current_effort_id).strip()
+        elif not self._current_effort_id and clean_opts:
+            saved = load_effort_level(model_cache_key())
+            if saved and any(o["id"].lower() == saved.lower() for o in clean_opts):
+                self._current_effort_id = saved
+        has_choices = self.model_combo.count() > 1 or len(self._effort_options) > 1
+        self.model_button.setEnabled(has_choices)
+        self._update_model_button_label()
+
+    def _select_effort_id(self, effort_id: str) -> None:
+        eid = (effort_id or "").strip()
+        if not eid:
+            return
+        self._current_effort_id = eid
+        save_effort_level(eid, model_cache_key())
+        self._update_model_button_label()
+        if self._backend is not None:
+            self._ensure_backend_started()
+            if hasattr(self._backend, "set_effort"):
+                self._backend.set_effort(eid)
+
+    def _on_model_button_clicked(self) -> None:
+        if not self._models_list and not self._effort_options:
             self._ensure_backend_started()
             return
         menu = QMenu(self)
@@ -1074,12 +1146,49 @@ class AigisDock(QgsDockWidget):
                     act.setCheckable(True)
                     act.setChecked(entry["id"] == self._current_model_id)
                     act.triggered.connect(
-                        lambda _=False, mid=entry["id"]: self._select_model_id(mid)
+                        lambda _=False, mid=entry["id"], eff=entry["effort"]: self._select_model_variant(mid, eff)
                     )
                     sub.addAction(act)
 
+        if self._effort_options:
+            if menu.actions():
+                menu.addSeparator()
+            eff_sub = menu.addMenu(self.tr("Effort / Reasoning"))
+            eff_sub.setStyleSheet(menu_qss)
+            for opt in self._effort_options:
+                oid = opt["id"]
+                oname = opt["name"]
+                act = QAction(oname, eff_sub)
+                act.setCheckable(True)
+                act.setChecked(oid.lower() == (self._current_effort_id or "").lower())
+                act.triggered.connect(
+                    lambda _=False, e=oid: self._select_effort_id(e)
+                )
+                eff_sub.addAction(act)
+
         pos = self.model_button.mapToGlobal(QPoint(0, -menu.sizeHint().height()))
         menu.exec(pos)
+
+    def _select_model_variant(self, model_id: str, effort: str = "") -> None:
+        self._select_model_id(model_id)
+        eff = (effort or "").strip()
+        if eff:
+            self._current_effort_id = eff.lower().replace(" ", "_")
+            save_effort_level(self._current_effort_id, model_cache_key())
+            self._update_model_button_label()
+            if self._backend is not None and hasattr(self._backend, "set_effort"):
+                if self._effort_options:
+                    match = next(
+                        (
+                            o["id"]
+                            for o in self._effort_options
+                            if o["name"].lower() == eff.lower()
+                            or o["id"].lower() == self._current_effort_id
+                        ),
+                        None,
+                    )
+                    if match:
+                        self._backend.set_effort(match)
 
     def _select_model_id(self, model_id: str) -> None:
         if not model_id:
@@ -1089,8 +1198,10 @@ class AigisDock(QgsDockWidget):
         if idx >= 0:
             self.model_combo.blockSignals(True)
             self.model_combo.setCurrentIndex(idx)
-            self.model_button.setText(f"{self.model_combo.currentText()} ▾")
             self.model_combo.blockSignals(False)
+        self._update_model_button_label()
+        if self._models_list:
+            save_cached_models(self._models_list, model_id, model_cache_key())
         self._refresh_usage_label()
         if self._backend is not None:
             self._ensure_backend_started()
@@ -1455,7 +1566,7 @@ class AigisDock(QgsDockWidget):
             return info
         except Exception as exc:
             err_msg = self.tr("**Error loading file:** {0}").format(exc)
-            self._last_error_text = err_msg
+            self._last_error_text = to_plain_text(err_msg)
             self._append_card(
                 MessageCard(
                     "system",
@@ -1758,6 +1869,31 @@ class AigisDock(QgsDockWidget):
                     self._append_card(self._make_message_card(role, content))
         if pending_group is not None:
             pending_group.finalize(collapse=True)
+
+        restored_tokens = 0
+        restored_est = load_config().backend != "byok"
+        if hasattr(self._history, "get_session_context"):
+            try:
+                restored_tokens, restored_est = self._history.get_session_context(session_id)
+            except Exception:
+                restored_tokens, restored_est = 0, load_config().backend != "byok"
+        self._token_usage = (0, 0)
+        self._context_tokens = max(0, int(restored_tokens))
+        self._context_estimated = bool(restored_est)
+        self._turn_count = sum(
+            1 for m in msgs if (m.get("role") or "").lower() == "user"
+        )
+        self._tool_count = sum(
+            1 for m in msgs if (m.get("role") or "").lower() == "tool"
+        )
+        if self._backend is not None and hasattr(self._backend, "restore_context_tokens"):
+            try:
+                self._backend.restore_context_tokens(
+                    self._context_tokens, self._context_estimated
+                )
+            except Exception:
+                pass
+        self._refresh_usage_label()
         self.apply_theme()
         self._jump_to_latest()
 
@@ -1908,6 +2044,11 @@ class AigisDock(QgsDockWidget):
         self._context_estimated = load_config().backend != "byok"
         self._turn_count = 0
         self._tool_count = 0
+        if self._backend is not None and hasattr(self._backend, "restore_context_tokens"):
+            try:
+                self._backend.restore_context_tokens(0, self._context_estimated)
+            except Exception:
+                pass
         self._user_scrolled_up = False
         self._has_unread_below = False
         self._update_jump_button()
@@ -2134,14 +2275,59 @@ class AigisDock(QgsDockWidget):
         self._connected_info = info
         self._refresh_ready_label()
 
+    def _persist_context_usage(self) -> None:
+        if self._history is None or not self._history_session_id:
+            return
+        if not hasattr(self._history, "update_session_context"):
+            return
+        used = self._context_tokens
+        if used == 0 and self._token_usage != (0, 0):
+            used = self._token_usage[0] + self._token_usage[1]
+        if used > 0:
+            try:
+                self._history.update_session_context(
+                    self._history_session_id, int(used), bool(self._context_estimated)
+                )
+            except Exception:
+                pass
+
+    def _toast_anchor(self):
+        return self._borrower if self._borrower is not None else self
+
+    def _focus_active_dock(self) -> None:
+        target = self._toast_anchor()
+        try:
+            target.show()
+            target.raise_()
+            win = target.window()
+            if win is not None:
+                win.raise_()
+                win.activateWindow()
+        except Exception:
+            pass
+
+    def _notify_user(self, title: str, body: str, kind: str = "info") -> None:
+        clean_body = to_plain_text(str(body or "")).strip()
+        if len(clean_body) > 140:
+            clean_body = clean_body[:139].rstrip() + "…"
+        show_notification_toast(
+            title=title,
+            body=clean_body,
+            kind=kind,
+            parent=self._toast_anchor(),
+            on_click=self._focus_active_dock,
+        )
+
     def _on_usage_updated(self, in_tok: int, out_tok: int) -> None:
         prev_in, prev_out = self._token_usage
         self._token_usage = (prev_in + in_tok, prev_out + out_tok)
+        self._persist_context_usage()
         self._refresh_usage_label()
 
     def _on_context_usage_updated(self, tokens: int, is_estimated: bool) -> None:
         self._context_tokens = max(0, int(tokens))
         self._context_estimated = bool(is_estimated)
+        self._persist_context_usage()
         self._refresh_usage_label()
 
     def _on_context_compacted(self) -> None:
@@ -2184,14 +2370,23 @@ class AigisDock(QgsDockWidget):
             self._has_unread_below = True
             self._update_jump_button()
 
-    def _on_prompt_finished(self, _stop_reason: str) -> None:
+    def _on_prompt_finished(self, stop_reason: str) -> None:
         self._stop_activity()
         self._finalize_steps_group(collapse=True)
+        reply_preview = ""
         if self._current_assistant_card is not None:
             txt = self._current_assistant_card.text().strip()
             if txt:
                 self._record_history("assistant", txt)
+                reply_preview = txt.splitlines()[0]
         self._current_assistant_card = None
+        self._persist_context_usage()
+        if (stop_reason or "").strip().lower() != "cancelled":
+            self._notify_user(
+                self.tr("AIGIS finished"),
+                reply_preview or self.tr("Your request is complete."),
+                kind="success",
+            )
 
     def _on_executor_tool_started(
         self, call_id: str, name: str, args: dict
@@ -2264,6 +2459,11 @@ class AigisDock(QgsDockWidget):
             )
         self._current_assistant_card = None
         self._append_card(card)
+        self._notify_user(
+            self.tr("AIGIS needs approval"),
+            f"{name} [{risk}]",
+            kind="permission",
+        )
 
     def _is_aigis_mcp_tool_title(self, title: str) -> bool:
         lower_title = (title or "").lower()
@@ -2319,12 +2519,67 @@ class AigisDock(QgsDockWidget):
             card.decided.connect(self._backend.respond_permission)
         self._current_assistant_card = None
         self._append_card(card)
+        self._notify_user(
+            self.tr("AIGIS needs approval"),
+            title or self.tr("Permission required to continue."),
+            kind="permission",
+        )
+
+    def _is_cli_not_found_error(self, message: str) -> bool:
+        low = (message or "").lower()
+        return (
+            ("cli executable" in low and "not found" in low)
+            or "settings -> cli" in low
+            or "settings → cli" in low
+        )
+
+    def _append_cli_error_action_card(self) -> None:
+        u = card_colors(is_dark(self))["ui"]
+        box = QFrame(self.feed_container)
+        box.setObjectName("AigisCliErrorAction")
+        box.setStyleSheet(
+            f"QFrame#AigisCliErrorAction {{ background-color: {u['panel']}; "
+            f"border: 1px solid {u['border']}; border-radius: 8px; }}"
+        )
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
+
+        hint = QLabel(
+            self.tr(
+                "Open Settings → CLI to browse for the executable, or switch to another CLI, Direct API Key, or offline Ollama."
+            ),
+            box,
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"color: {u['muted']}; font-size: 11px; background: transparent; border: none;"
+        )
+        lay.addWidget(hint)
+
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        btn = QPushButton(self.tr("Open Settings → CLI"), box)
+        btn.setObjectName("AigisOpenCliSettingsBtn")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setStyleSheet(
+            f"QPushButton#AigisOpenCliSettingsBtn {{ background-color: {u['accent']}; "
+            f"color: #FFFFFF; border: none; border-radius: 6px; padding: 5px 12px; "
+            f"font-size: 11px; font-weight: 600; }}"
+            f"QPushButton#AigisOpenCliSettingsBtn:hover {{ background-color: {u['accent_hover']}; }}"
+        )
+        btn.clicked.connect(lambda _=False: self.settingsTabRequested.emit(1))
+        btn_row.addWidget(btn)
+        btn_row.addStretch(1)
+        lay.addLayout(btn_row)
+        self._append_card(box)
 
     def _on_error(self, message: str) -> None:
         self._stop_activity()
         self._finalize_steps_group(collapse=True)
         self._current_assistant_card = None
-        self._last_error_text = str(message or "")
+        clean_err = to_plain_text(str(message or ""))
+        self._last_error_text = clean_err
         self._append_card(
             MessageCard(
                 "system",
@@ -2332,4 +2587,11 @@ class AigisDock(QgsDockWidget):
                 self.feed_container,
                 is_error=True,
             )
+        )
+        if self._is_cli_not_found_error(message):
+            self._append_cli_error_action_card()
+        self._notify_user(
+            self.tr("AIGIS error"),
+            clean_err or self.tr("An error occurred while processing your request."),
+            kind="error",
         )

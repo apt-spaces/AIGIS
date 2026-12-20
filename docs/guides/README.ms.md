@@ -1,9 +1,9 @@
-# Panduan Ringkas AIGIS (v1.5.0)
+# Panduan Ringkas AIGIS (v1.5.1)
 
 AIGIS ialah pemalam pembantu AI sumber terbuka oleh **APT.Spaces** untuk **QGIS 3.40–3.44+** (menyokong Qt5 dan Qt6). Anda boleh menyemak lapisan dengan autolengkap `@mention`, menjalankan alat Processing, memuatkan peta asas, memuat turun data OpenStreetMap, menjalankan pertanyaan SQL pada GeoPackage atau PostGIS, bekerja terus dalam Print Layout Designer, serta menyimpan keutamaan kerja anda dalam profil `memory.md` berbilang pengguna.
 
 ## Pemasangan
-Muat turun atau bina `dist/aigis-1.5.0.zip`, buka QGIS → *Plugins → Manage and Install Plugins → Install from ZIP*, dan aktifkan **AIGIS**.
+Muat turun atau bina `dist/aigis-1.5.1.zip`, buka QGIS → *Plugins → Manage and Install Plugins → Install from ZIP*, dan aktifkan **AIGIS**.
 
 ## Cara Guna
 - Klik ikon **AIGIS** pada bar alat QGIS atau dalam bar alat **Print Layout Designer** (berkongsi bahagian belakang, sejarah perbualan serta konteks susun atur dan Atlas yang aktif).

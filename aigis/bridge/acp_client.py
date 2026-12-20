@@ -14,11 +14,52 @@ from ..storage.settings import (
     ACP_PRESETS,
     AigisConfig,
     load_config,
+    load_effort_level,
+    model_cache_key,
     normalize_acp_args,
     normalize_acp_preset,
+    save_effort_level,
 )
 from ..tools.registry import ToolRegistry
 from ..utils.log import log
+
+_WIN_EXE_EXTS = (".exe", ".cmd", ".bat")
+
+_IMAGE_FALLBACK_ERROR_KEYWORDS = (
+    "image",
+    "content",
+    "unsupported",
+    "invalid",
+    "media",
+    "attachment",
+    "pending question",
+)
+
+_EFFORT_CONFIG_KEYS = frozenset(
+    {
+        "thought_level",
+        "reasoning_effort",
+        "effort",
+        "reasoning",
+        "thinking",
+        "thinking_level",
+        "reasoning_level",
+    }
+)
+
+_EFFORT_DISPLAY_MAP = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra High",
+    "extra_high": "Extra High",
+    "extra-high": "Extra High",
+    "max": "Max",
+    "minimal": "Minimal",
+    "none": "None",
+    "off": "Off",
+    "default": "Default",
+}
 
 READ_ONLY_AIGIS_TOOLS = frozenset(
     {
@@ -76,14 +117,21 @@ def _candidate_cli_dirs() -> list[str]:
             os.path.join(pf86, "nodejs"),
             os.path.join(local, "Programs", "nodejs"),
             nvm_sym,
+            os.path.join(appdata, "nvm"),
             os.path.join(appdata, "npm"),
             os.path.join(local, "agy", "bin"),
             os.path.join(local, "Programs", "Antigravity", "bin"),
             os.path.join(local, "Programs", "Microsoft VS Code", "bin", "copilot-shim"),
             os.path.join(local, "Programs", "Microsoft VS Code", "bin"),
             os.path.join(local, "GitHubCopilotCLI"),
+            os.path.join(local, "Programs", "GitHub Copilot CLI"),
+            os.path.join(pf, "GitHub Copilot CLI"),
             os.path.join(local, "GitHubCLI"),
             os.path.join(pf, "GitHub CLI"),
+            os.path.join(local, "Programs", "Claude"),
+            os.path.join(local, "Programs"),
+            pf,
+            pf86,
             os.path.join(home, ".local", "bin"),
             os.path.join(home, ".cargo", "bin"),
             os.path.join(local, "Microsoft", "WinGet", "Links"),
@@ -145,23 +193,39 @@ def which_in_augmented_path(
     command: str,
     augmented_path: Optional[str] = None,
 ) -> Optional[str]:
-    """Locate an executable on the augmented PATH (supports .exe/.cmd on Windows)."""
+    """Locate an executable on the augmented PATH (explicitly checking .exe/.cmd/.bat on Windows)."""
     target = (command or "").strip().strip('"')
     if not target:
         return None
     if os.path.isabs(target) or os.path.dirname(target):
         if os.path.isfile(target):
             return target
+        if os.name == "nt" and "." not in os.path.basename(target):
+            for ext in _WIN_EXE_EXTS:
+                cand = target + ext
+                if os.path.isfile(cand):
+                    return cand
+        return None
+
     search_path = augmented_path if augmented_path is not None else build_augmented_path()
-    found = shutil.which(target, path=search_path)
-    if found:
-        return found
-    if os.name == "nt" and "." not in os.path.basename(target):
-        for ext in (".exe", ".cmd", ".bat"):
-            found_ext = shutil.which(target + ext, path=search_path)
-            if found_ext:
-                return found_ext
-    return None
+    if os.name == "nt":
+        has_ext = "." in os.path.basename(target)
+        for directory in search_path.split(os.pathsep):
+            cleaned_dir = directory.strip().strip('"')
+            if not cleaned_dir or not os.path.isdir(cleaned_dir):
+                continue
+            if has_ext:
+                cand = os.path.join(cleaned_dir, target)
+                if os.path.isfile(cand):
+                    return cand
+            else:
+                for ext in _WIN_EXE_EXTS:
+                    cand = os.path.join(cleaned_dir, target + ext)
+                    if os.path.isfile(cand):
+                        return cand
+        return shutil.which(target, path=search_path)
+
+    return shutil.which(target, path=search_path)
 
 
 def resolve_agy_command(augmented_path: Optional[str] = None) -> Optional[str]:
@@ -172,14 +236,64 @@ def resolve_agy_command(augmented_path: Optional[str] = None) -> Optional[str]:
 
     local_appdata = os.environ.get("LOCALAPPDATA", "")
     if local_appdata:
-        for rel in (
-            os.path.join("agy", "bin", "agy.exe"),
-            os.path.join("Programs", "Antigravity", "bin", "agy.exe"),
+        exe_names = ("agy.exe", "agy.cmd", "agy.bat", "agy") if os.name == "nt" else ("agy",)
+        for rel_dir in (
+            os.path.join("agy", "bin"),
+            os.path.join("Programs", "Antigravity", "bin"),
         ):
-            candidate = os.path.join(local_appdata, rel)
-            if os.path.isfile(candidate):
-                return candidate
+            for exe_name in exe_names:
+                candidate = os.path.join(local_appdata, rel_dir, exe_name)
+                if os.path.isfile(candidate):
+                    return candidate
     return None
+
+
+def resolve_cli_status(
+    preset: str,
+    custom_path: str = "",
+    augmented_path: Optional[str] = None,
+) -> dict:
+    """Resolve CLI availability for *preset* and optional *custom_path*.
+
+    Returns:
+        dict with keys ``found`` (bool), ``path`` (str), ``command`` (str),
+        ``preset`` (str), and ``is_custom`` (bool).
+    """
+    norm_preset = normalize_acp_preset(preset)
+    raw_custom = (custom_path or "").strip().strip('"')
+    if raw_custom:
+        resolved = which_in_augmented_path(raw_custom, augmented_path=augmented_path)
+        found = bool(resolved and os.path.isfile(resolved))
+        return {
+            "found": found,
+            "path": resolved if found else "",
+            "command": raw_custom,
+            "preset": norm_preset,
+            "is_custom": True,
+        }
+
+    preset_cmd, _ = ACP_PRESETS.get(norm_preset, ("", []))
+    if norm_preset == "Custom" or not preset_cmd:
+        return {
+            "found": False,
+            "path": "",
+            "command": "",
+            "preset": norm_preset,
+            "is_custom": False,
+        }
+
+    if preset_cmd == "agy":
+        resolved = resolve_agy_command(augmented_path=augmented_path)
+    else:
+        resolved = which_in_augmented_path(preset_cmd, augmented_path=augmented_path)
+    found = bool(resolved and os.path.isfile(resolved))
+    return {
+        "found": found,
+        "path": resolved if found else "",
+        "command": preset_cmd,
+        "preset": norm_preset,
+        "is_custom": False,
+    }
 
 
 def resolve_acp_command_and_args(
@@ -295,6 +409,54 @@ def _matches_aigis_tool(params: dict, registry: Optional[ToolRegistry]) -> bool:
     return any(tool_name in haystack for tool_name in READ_ONLY_AIGIS_TOOLS)
 
 
+def _flatten_config_choices(raw_options: list) -> list[dict]:
+    """Flatten flat or grouped ACP configOption choices into [{id, name}]."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for choice in raw_options or []:
+        if not isinstance(choice, dict):
+            continue
+        nested = choice.get("options")
+        if isinstance(nested, list):
+            for sub in nested:
+                if isinstance(sub, dict):
+                    cid = str(sub.get("value") or sub.get("id") or "").strip()
+                    if cid and cid not in seen:
+                        seen.add(cid)
+                        cname = str(sub.get("name") or sub.get("label") or cid).strip()
+                        out.append({"id": cid, "name": cname})
+            continue
+        cid = str(choice.get("value") or choice.get("id") or "").strip()
+        if cid and cid not in seen:
+            seen.add(cid)
+            cname = str(choice.get("name") or choice.get("label") or cid).strip()
+            out.append({"id": cid, "name": cname})
+    return out
+
+
+def _is_effort_config_option(opt: dict) -> bool:
+    """Return True if an ACP configOption represents reasoning/thinking effort."""
+    if not isinstance(opt, dict):
+        return False
+    oid = str(opt.get("id") or "").strip().lower()
+    cat = str(opt.get("category") or "").strip().lower()
+    if oid in _EFFORT_CONFIG_KEYS or cat in _EFFORT_CONFIG_KEYS:
+        return True
+    return any(tok in oid or tok in cat for tok in ("effort", "thought", "reasoning"))
+
+
+def _normalize_effort_label(effort_id: str, raw_name: str = "") -> str:
+    """Normalize effort display names (e.g. 'xhigh' -> 'Extra High')."""
+    name = (raw_name or "").strip()
+    eid = (effort_id or "").strip().lower()
+    if not name or name.lower() == eid:
+        if eid in _EFFORT_DISPLAY_MAP:
+            return _EFFORT_DISPLAY_MAP[eid]
+    if name.lower() in _EFFORT_DISPLAY_MAP:
+        return _EFFORT_DISPLAY_MAP[name.lower()]
+    return name or effort_id
+
+
 class AcpClient(QObject):
     """Manages an ACP subprocess over newline-delimited JSON-RPC."""
 
@@ -310,6 +472,7 @@ class AcpClient(QObject):
     contextUsageUpdated = pyqtSignal(int, bool)
     contextCompacted = pyqtSignal()
     modelsUpdated = pyqtSignal(list, str)
+    effortUpdated = pyqtSignal(list, str)
 
     def __init__(
         self,
@@ -338,11 +501,34 @@ class AcpClient(QObject):
         self._model_config_id = ""
         self._pending_model_id: Optional[str] = None
         self._pending_model_fallback: Optional[str] = None
+        self._effort_options: list[dict] = []
+        self._current_effort_id = ""
+        self._effort_config_id = ""
+        self._pending_effort_id: Optional[str] = None
+        self._pending_config_kind: dict[int, str] = {}
+        self._queued_model_id: Optional[str] = None
+        self._queued_effort_id: Optional[str] = None
         self._tool_titles_by_id: dict[str, str] = {}
         self._ignored_tool_ids: set[str] = set()
         self._handoff_context: str = ""
         self._est_chars: int = 0
         self._has_real_usage: bool = False
+
+    @property
+    def current_model_id(self) -> str:
+        return self._current_model_id
+
+    @property
+    def available_models(self) -> list[dict]:
+        return list(self._available_models)
+
+    @property
+    def current_effort(self) -> str:
+        return self._current_effort_id
+
+    @property
+    def available_efforts(self) -> list[dict]:
+        return list(self._effort_options)
 
     @property
     def status(self) -> str:
@@ -419,6 +605,11 @@ class AcpClient(QObject):
         self._model_config_id = ""
         self._pending_model_id = None
         self._pending_model_fallback = None
+        self._effort_options = []
+        self._current_effort_id = ""
+        self._effort_config_id = ""
+        self._pending_effort_id = None
+        self._pending_config_kind.clear()
         self._pending_image_fallback = None
         self._tool_titles_by_id.clear()
         self._ignored_tool_ids.clear()
@@ -475,6 +666,13 @@ class AcpClient(QObject):
         if cleaned:
             self._est_chars = max(self._est_chars, len(cleaned))
             self.contextUsageUpdated.emit(max(1, self._est_chars // 4), True)
+
+    def restore_context_tokens(self, tokens: int, is_estimated: bool = True) -> None:
+        """Seed token tracking when reopening an existing History session."""
+        tok_val = max(0, int(tokens or 0))
+        self._est_chars = tok_val * 4
+        self._has_real_usage = tok_val > 0 and not bool(is_estimated)
+        self.contextUsageUpdated.emit(tok_val, bool(is_estimated))
 
     def compact_context(self, summary_context: str = "") -> bool:
         """Reset the ACP session and carry forward a compact summary of the chat."""
@@ -555,19 +753,21 @@ class AcpClient(QObject):
             )
 
     def set_model(self, model_id: str) -> None:
-        """Switch the active model on the running ACP session."""
+        """Switch the active model on the running ACP session (or queue if connecting)."""
         target = (model_id or "").strip()
-        if (
-            not self._session_id
-            or not self.is_running
-            or not target
-            or target == self._current_model_id
-        ):
+        if not target:
             return
+        if not self._session_id or not self.is_running:
+            self._queued_model_id = target
+            return
+        if target == self._current_model_id:
+            self._queued_model_id = None
+            return
+        self._queued_model_id = None
         self._pending_model_id = target
         if self._model_config_id:
             self._pending_model_fallback = target
-            self._send_request(
+            req_id = self._send_request(
                 "session/set_config_option",
                 {
                     "sessionId": self._session_id,
@@ -575,6 +775,7 @@ class AcpClient(QObject):
                     "value": target,
                 },
             )
+            self._pending_config_kind[req_id] = "model"
         else:
             self._pending_model_fallback = None
             self._send_request(
@@ -582,12 +783,109 @@ class AcpClient(QObject):
                 {"sessionId": self._session_id, "modelId": target},
             )
 
+    def set_effort(self, effort_id: str) -> None:
+        """Set the active reasoning/effort level on the ACP session and persist it."""
+        target = (effort_id or "").strip()
+        if not target:
+            return
+        save_effort_level(target, model_cache_key())
+        if not self._session_id or not self.is_running:
+            self._queued_effort_id = target
+            self._current_effort_id = target
+            self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
+            return
+        self._queued_effort_id = None
+        if self._effort_config_id:
+            if target == self._current_effort_id:
+                self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
+                return
+            self._pending_effort_id = target
+            req_id = self._send_request(
+                "session/set_config_option",
+                {
+                    "sessionId": self._session_id,
+                    "configId": self._effort_config_id,
+                    "value": target,
+                },
+            )
+            self._pending_config_kind[req_id] = "effort"
+            return
+
+        # Fallback for CLIs that encode effort into model IDs (e.g. 'gemini-3-pro-high')
+        target_low = target.lower()
+        cur_low = (self._current_model_id or "").lower()
+        cur_base = cur_low
+        for suffix in ("-low", "-medium", "-high", "-xhigh", "-max", "-minimal", "/low", "/medium", "/high", "/xhigh", "/max", "/minimal"):
+            if cur_low.endswith(suffix):
+                cur_base = cur_low[: -len(suffix)]
+                break
+
+        best_match: Optional[str] = None
+        for item in self._available_models:
+            mid = str(item.get("id") or "")
+            mname = str(item.get("name") or "")
+            mid_low = mid.lower()
+            is_effort_match = (
+                mid_low.endswith(f"-{target_low}")
+                or mid_low.endswith(f"/{target_low}")
+                or f"({target_low})" in mname.lower()
+            )
+            if not is_effort_match:
+                continue
+            if cur_base and mid_low.startswith(cur_base):
+                best_match = mid
+                break
+            if best_match is None:
+                best_match = mid
+
+        if best_match:
+            self._current_effort_id = target
+            self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
+            self.set_model(best_match)
+            return
+
+        self._current_effort_id = target
+        self._emit_connected_info()
+        self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
+
+    def _parse_config_options(self, config_options: list) -> None:
+        """Extract model and effort/reasoning config options from ACP configOptions."""
+        for opt in config_options or []:
+            if not isinstance(opt, dict):
+                continue
+            oid = str(opt.get("id") or "").strip()
+            cat = str(opt.get("category") or "").strip().lower()
+            if oid == "model" or cat == "model":
+                self._model_config_id = oid or "model"
+                if opt.get("currentValue"):
+                    self._current_model_id = str(opt.get("currentValue"))
+                choices = _flatten_config_choices(opt.get("options") or [])
+                if choices and not self._available_models:
+                    self._available_models = choices
+            elif _is_effort_config_option(opt):
+                self._effort_config_id = oid or cat or "thought_level"
+                if opt.get("currentValue") is not None:
+                    self._current_effort_id = str(opt.get("currentValue") or "").strip()
+                raw_choices = _flatten_config_choices(opt.get("options") or [])
+                if raw_choices:
+                    self._effort_options = [
+                        {
+                            "id": c["id"],
+                            "name": _normalize_effort_label(c["id"], c["name"]),
+                        }
+                        for c in raw_choices
+                    ]
+
     def _emit_connected_info(self) -> None:
         parts = [self._agent_name]
         if self._tier_name:
             parts.append(self._tier_name)
         if self._current_model_id:
             parts.append(self._current_model_id)
+        if self._current_effort_id and self._current_effort_id.lower() not in (
+            self._current_model_id or ""
+        ).lower():
+            parts.append(_normalize_effort_label(self._current_effort_id))
         self.connectedInfo.emit(" • ".join(parts))
 
     def respond_permission(self, rpc_id, option_id: Optional[str]) -> None:
@@ -719,9 +1017,18 @@ class AcpClient(QObject):
         if "id" in msg and "method" not in msg:
             rpc_id = msg["id"]
             method = self._pending_methods.pop(rpc_id, "")
+            cfg_kind = self._pending_config_kind.pop(rpc_id, "")
             if "error" in msg and msg["error"] is not None:
                 err = msg["error"]
                 err_msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                if method == "session/set_config_option" and cfg_kind == "effort":
+                    self._pending_effort_id = None
+                    self._set_status("ready")
+                    self.effortUpdated.emit(
+                        list(self._effort_options), self._current_effort_id
+                    )
+                    self.errorOccurred.emit(f"Effort switch failed: {err_msg}")
+                    return
                 if method == "session/set_config_option" and self._pending_model_fallback:
                     fallback_id = self._pending_model_fallback
                     self._pending_model_fallback = None
@@ -741,7 +1048,7 @@ class AcpClient(QObject):
                 if method == "session/prompt":
                     if self._pending_image_fallback and any(
                         tok in err_msg.lower()
-                        for tok in ("image", "content", "unsupported", "invalid")
+                        for tok in _IMAGE_FALLBACK_ERROR_KEYWORDS
                     ):
                         fb_text, fb_paths = self._pending_image_fallback
                         self._pending_image_fallback = None
@@ -783,52 +1090,76 @@ class AcpClient(QObject):
                             self._available_models.append({"id": mid, "name": mname})
 
                 self._model_config_id = ""
-                for opt in result.get("configOptions") or []:
-                    if not isinstance(opt, dict):
-                        continue
-                    oid = str(opt.get("id") or "")
-                    cat = str(opt.get("category") or "").lower()
-                    if oid == "model" or cat == "model":
-                        self._model_config_id = oid
-                        if not self._current_model_id and opt.get("currentValue"):
-                            self._current_model_id = str(opt.get("currentValue"))
-                        if not self._available_models:
-                            for choice in opt.get("options") or []:
-                                if isinstance(choice, dict):
-                                    cid = str(choice.get("value") or choice.get("id") or "").strip()
-                                    if cid:
-                                        cname = str(choice.get("name") or choice.get("label") or cid)
-                                        self._available_models.append({"id": cid, "name": cname})
-                        break
+                self._effort_config_id = ""
+                self._effort_options = []
+                self._current_effort_id = ""
+                self._parse_config_options(result.get("configOptions") or [])
 
                 self._emit_connected_info()
                 self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
                 self._set_status("ready")
+
+                if self._queued_model_id and self._queued_model_id != self._current_model_id:
+                    queued_m = self._queued_model_id
+                    self._queued_model_id = None
+                    self.set_model(queued_m)
+                else:
+                    self._queued_model_id = None
+
+                desired_effort = self._queued_effort_id or load_effort_level(
+                    model_cache_key()
+                )
+                self._queued_effort_id = None
+                if (
+                    desired_effort
+                    and self._effort_config_id
+                    and desired_effort != self._current_effort_id
+                    and (
+                        not self._effort_options
+                        or any(o["id"] == desired_effort for o in self._effort_options)
+                    )
+                ):
+                    self.set_effort(desired_effort)
+
                 if self._queued_prompt is not None:
                     q_text, q_imgs = self._queued_prompt
                     self._queued_prompt = None
                     self.send_prompt(q_text, images=q_imgs)
             elif method in ("session/set_config_option", "session/set_model"):
-                self._pending_model_fallback = None
-                new_id = str(
-                    result.get("currentModelId")
-                    or result.get("modelId")
-                    or self._pending_model_id
-                    or self._current_model_id
-                )
-                for opt in result.get("configOptions") or []:
-                    if isinstance(opt, dict) and (
-                        str(opt.get("id") or "") == self._model_config_id
-                        or str(opt.get("category") or "").lower() == "model"
-                    ):
-                        if opt.get("currentValue"):
-                            new_id = str(opt.get("currentValue"))
-                        break
-                self._pending_model_id = None
-                self._current_model_id = new_id
-                self._emit_connected_info()
-                self.modelsUpdated.emit(self._available_models, self._current_model_id)
-                self._set_status("ready")
+                if cfg_kind == "effort":
+                    prev_effort = self._current_effort_id
+                    self._parse_config_options(result.get("configOptions") or [])
+                    if self._pending_effort_id and self._current_effort_id == prev_effort:
+                        self._current_effort_id = self._pending_effort_id
+                    self._pending_effort_id = None
+                    if self._current_effort_id:
+                        save_effort_level(self._current_effort_id, model_cache_key())
+                    self._emit_connected_info()
+                    self.effortUpdated.emit(
+                        list(self._effort_options), self._current_effort_id
+                    )
+                    self._set_status("ready")
+                else:
+                    self._pending_model_fallback = None
+                    new_id = str(
+                        result.get("currentModelId")
+                        or result.get("modelId")
+                        or self._pending_model_id
+                        or self._current_model_id
+                    )
+                    self._parse_config_options(result.get("configOptions") or [])
+                    if self._model_config_id and result.get("configOptions"):
+                        new_id = self._current_model_id or new_id
+                    self._pending_model_id = None
+                    self._current_model_id = new_id
+                    self._emit_connected_info()
+                    self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                    if self._effort_options or self._current_effort_id:
+                        self.effortUpdated.emit(
+                            list(self._effort_options), self._current_effort_id
+                        )
+                    self._set_status("ready")
             elif method == "session/prompt":
                 self._pending_image_fallback = None
                 stop_reason = result.get("stopReason") or result.get("stop_reason") or "end_turn"
@@ -862,6 +1193,15 @@ class AcpClient(QObject):
                 if text:
                     self._est_chars += len(text)
                     self.thoughtChunk.emit(text)
+            elif kind in ("config_option_update", "config_options_update"):
+                cfg_opts = update.get("configOptions") or update.get("config_options") or []
+                if isinstance(cfg_opts, list) and cfg_opts:
+                    self._parse_config_options(cfg_opts)
+                    self._emit_connected_info()
+                    self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                    self.effortUpdated.emit(
+                        list(self._effort_options), self._current_effort_id
+                    )
             elif kind in ("usage", "usage_update", "token_usage"):
                 in_tok, out_tok, ctx_tok = self._extract_acp_usage(update)
                 if in_tok or out_tok:
