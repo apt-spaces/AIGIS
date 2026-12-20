@@ -115,6 +115,7 @@ class LlmAdapter:
         temperature: float = 0.2,
         on_text: Optional[Callable[[str], None]] = None,
         cancel_flag: Optional[Callable[[], bool]] = None,
+        reasoning_effort: str = "",
     ) -> AssistantTurn:
         raise NotImplementedError
 

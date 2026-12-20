@@ -28,6 +28,7 @@ class AnthropicAdapter(LlmAdapter):
         tools: list[dict],
         model: str,
         temperature: float,
+        reasoning_effort: str = "",
     ) -> dict:
         system_parts: list[str] = []
         api_msgs: list[dict] = []
@@ -114,6 +115,27 @@ class AnthropicAdapter(LlmAdapter):
             "messages": api_msgs,
             "stream": True,
         }
+        eff = (reasoning_effort or "").strip().lower()
+        low_model = (model or "").strip().lower()
+        if eff and any(
+            tok in low_model
+            for tok in (
+                "claude-3-7",
+                "claude-3.7",
+                "claude-4",
+                "claude-5",
+                "claude-sonnet-4",
+                "claude-opus-4",
+                "claude-sonnet-5",
+                "claude-opus-5",
+            )
+        ):
+            budget_map = {"low": 2048, "medium": 8192, "high": 16384, "xhigh": 16384, "extra_high": 16384}
+            if eff in budget_map:
+                budget = budget_map[eff]
+                body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                body["max_tokens"] = max(int(body["max_tokens"]), budget + 4096)
+                body.pop("temperature", None)
         if system_parts:
             body["system"] = "\n\n".join(system_parts)
         if tools:
@@ -137,11 +159,14 @@ class AnthropicAdapter(LlmAdapter):
         temperature: float = 0.2,
         on_text: Optional[Callable[[str], None]] = None,
         cancel_flag: Optional[Callable[[], bool]] = None,
+        reasoning_effort: str = "",
     ) -> AssistantTurn:
         if not model:
             raise LlmError("No Anthropic model selected. Choose a model in Settings.")
         url = f"{self.base_url}/v1/messages"
-        body = self.build_request_body(messages, tools, model, temperature)
+        body = self.build_request_body(
+            messages, tools, model, temperature, reasoning_effort=reasoning_effort
+        )
         lines = self.transport(
             "POST",
             url,

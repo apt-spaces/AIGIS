@@ -54,12 +54,101 @@ _EFFORT_DISPLAY_MAP = {
     "xhigh": "Extra High",
     "extra_high": "Extra High",
     "extra-high": "Extra High",
+    "extra high": "Extra High",
+    "extra": "Extra High",
     "max": "Max",
     "minimal": "Minimal",
     "none": "None",
     "off": "Off",
     "default": "Default",
 }
+
+_EFFORT_ALIAS_GROUPS = (
+    frozenset({"low"}),
+    frozenset({"medium"}),
+    frozenset({"high"}),
+    frozenset({"xhigh", "extra_high", "extra-high", "extra high", "extra"}),
+    frozenset({"max"}),
+    frozenset({"minimal"}),
+    frozenset({"none", "off"}),
+)
+
+_EFFORT_SUFFIX_TOKENS = (
+    "extra_high",
+    "extra-high",
+    "extra high",
+    "minimal",
+    "medium",
+    "xhigh",
+    "extra",
+    "high",
+    "low",
+    "max",
+    "none",
+    "off",
+)
+
+
+def _effort_aliases(effort: str) -> set[str]:
+    """Return equivalent lowercase identifiers for an effort/thinking label or ID."""
+    norm = (effort or "").strip().lower().replace("_", " ").replace("-", " ")
+    norm = " ".join(norm.split())
+    if not norm:
+        return set()
+    compact = norm.replace(" ", "_")
+    dashed = norm.replace(" ", "-")
+    keys = {norm, compact, dashed}
+    for group in _EFFORT_ALIAS_GROUPS:
+        if keys & group:
+            return set(group) | keys
+    return keys
+
+
+def _match_effort_option_id(effort: str, options: list[dict]) -> str:
+    """Resolve an effort label/ID (e.g. 'Extra High') to the matching option ID (e.g. 'xhigh')."""
+    target_aliases = _effort_aliases(effort)
+    if not target_aliases or not options:
+        return ""
+    for opt in options:
+        if not isinstance(opt, dict):
+            continue
+        oid = str(opt.get("id") or opt.get("value") or "").strip()
+        if not oid:
+            continue
+        if oid.lower() == (effort or "").strip().lower():
+            return oid
+    for opt in options:
+        if not isinstance(opt, dict):
+            continue
+        oid = str(opt.get("id") or opt.get("value") or "").strip()
+        oname = str(opt.get("name") or opt.get("label") or "").strip()
+        if not oid:
+            continue
+        if (_effort_aliases(oid) | _effort_aliases(oname)) & target_aliases:
+            return oid
+    return ""
+
+
+def _split_model_effort_suffix(model_id: str, model_name: str = "") -> tuple[str, str]:
+    """Split trailing effort suffix from a model ID or display name.
+
+    Returns ``(base_model_id, effort_token)``.
+    """
+    mid = (model_id or "").strip()
+    mname = (model_name or "").strip()
+    mid_low = mid.lower()
+    for tok in _EFFORT_SUFFIX_TOKENS:
+        for sep in ("-", "/", " "):
+            suffix = f"{sep}{tok}"
+            if mid_low.endswith(suffix) and len(mid) > len(suffix):
+                return mid[: -len(suffix)].strip(), tok
+    if mname.endswith(")") and "(" in mname:
+        inner = mname[mname.rfind("(") + 1 : -1].strip()
+        if _effort_aliases(inner) & {
+            tok for grp in _EFFORT_ALIAS_GROUPS for tok in grp
+        }:
+            return mid, inner
+    return mid, ""
 
 READ_ONLY_AIGIS_TOOLS = frozenset(
     {
@@ -497,6 +586,7 @@ class AcpClient(QObject):
         self._agent_name = "ACP Agent"
         self._tier_name = ""
         self._available_models: list[dict] = []
+        self._config_model_ids: set[str] = set()
         self._current_model_id = ""
         self._model_config_id = ""
         self._pending_model_id: Optional[str] = None
@@ -505,6 +595,7 @@ class AcpClient(QObject):
         self._current_effort_id = ""
         self._effort_config_id = ""
         self._pending_effort_id: Optional[str] = None
+        self._pending_effort_after_model: Optional[str] = None
         self._pending_config_kind: dict[int, str] = {}
         self._queued_model_id: Optional[str] = None
         self._queued_effort_id: Optional[str] = None
@@ -601,6 +692,7 @@ class AcpClient(QObject):
         self._agent_name = preset_name if preset_name != "Custom" else "ACP Agent"
         self._tier_name = ""
         self._available_models = []
+        self._config_model_ids = set()
         self._current_model_id = ""
         self._model_config_id = ""
         self._pending_model_id = None
@@ -609,6 +701,7 @@ class AcpClient(QObject):
         self._current_effort_id = ""
         self._effort_config_id = ""
         self._pending_effort_id = None
+        self._pending_effort_after_model = None
         self._pending_config_kind.clear()
         self._pending_image_fallback = None
         self._tool_titles_by_id.clear()
@@ -752,6 +845,137 @@ class AcpClient(QObject):
                 "session/cancel", {"sessionId": self._session_id}
             )
 
+    def _resolve_effective_model_id(self) -> str:
+        """Map a base configOptions model ID to the matching availableModels variant."""
+        cur = (self._current_model_id or "").strip()
+        if not cur or not self._available_models:
+            return cur
+        available_ids = [
+            str(m.get("id") or "").strip()
+            for m in self._available_models
+            if isinstance(m, dict) and str(m.get("id") or "").strip()
+        ]
+        if cur in available_ids:
+            return cur
+
+        cur_low = cur.lower()
+        prefix_matches: list[dict] = []
+        for item in self._available_models:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("id") or "").strip()
+            mid_low = mid.lower()
+            if (
+                mid_low.startswith(f"{cur_low}-")
+                or mid_low.startswith(f"{cur_low}/")
+                or mid_low.startswith(f"{cur_low} ")
+            ):
+                prefix_matches.append(item)
+        if not prefix_matches:
+            return cur
+
+        desired_effort = self._pending_effort_id or self._current_effort_id
+        desired_aliases = _effort_aliases(desired_effort)
+        if desired_aliases:
+            for item in prefix_matches:
+                mid = str(item.get("id") or "").strip()
+                mname = str(item.get("name") or "").strip()
+                _base, eff = _split_model_effort_suffix(mid, mname)
+                if eff and (_effort_aliases(eff) & desired_aliases):
+                    return mid
+
+        return str(prefix_matches[0].get("id") or cur).strip()
+
+    def _model_name_for_id(self, model_id: str) -> str:
+        target = (model_id or "").strip()
+        for item in self._available_models:
+            if isinstance(item, dict) and str(item.get("id") or "").strip() == target:
+                return str(item.get("name") or target).strip()
+        return target
+
+    def set_model_and_effort(self, model_id: str, effort_id: str = "") -> None:
+        """Switch model and effort atomically for both variant-ID and configOptions ACP agents."""
+        target = (model_id or "").strip()
+        if not target:
+            if effort_id:
+                self.set_effort(effort_id)
+            return
+        mname = self._model_name_for_id(target)
+        base_id, embedded_eff = _split_model_effort_suffix(target, mname)
+        raw_eff = (effort_id or embedded_eff or "").strip()
+
+        if not self._session_id or not self.is_running:
+            self._queued_model_id = target
+            if raw_eff:
+                matched_q = _match_effort_option_id(raw_eff, self._effort_options) or raw_eff
+                self._queued_effort_id = matched_q
+                self._current_effort_id = matched_q
+                save_effort_level(matched_q, model_cache_key())
+            return
+
+        if (
+            self._model_config_id
+            and base_id in self._config_model_ids
+            and target not in self._config_model_ids
+        ):
+            self._queued_model_id = None
+            need_model = base_id != self._current_model_id
+            matched_eff = (
+                _match_effort_option_id(raw_eff, self._effort_options) or raw_eff
+                if raw_eff
+                else ""
+            )
+            need_effort = bool(
+                matched_eff
+                and self._effort_config_id
+                and matched_eff != self._current_effort_id
+            )
+            if need_effort:
+                save_effort_level(matched_eff, model_cache_key())
+                self._pending_effort_id = matched_eff
+            if need_model:
+                self._pending_effort_after_model = matched_eff if need_effort else None
+                self._pending_effort_id = matched_eff if need_effort else None
+                self._pending_model_id = base_id
+                self._pending_model_fallback = target
+                req_id = self._send_request(
+                    "session/set_config_option",
+                    {
+                        "sessionId": self._session_id,
+                        "configId": self._model_config_id,
+                        "value": base_id,
+                    },
+                )
+                self._pending_config_kind[req_id] = "model"
+            elif need_effort:
+                self._queued_effort_id = None
+                self._pending_effort_after_model = None
+                req_id = self._send_request(
+                    "session/set_config_option",
+                    {
+                        "sessionId": self._session_id,
+                        "configId": self._effort_config_id,
+                        "value": matched_eff,
+                    },
+                )
+                self._pending_config_kind[req_id] = "effort"
+            else:
+                if matched_eff and self._effort_config_id:
+                    self._current_effort_id = matched_eff
+                    save_effort_level(matched_eff, model_cache_key())
+                self._emit_connected_info()
+                self.modelsUpdated.emit(
+                    self._available_models, self._resolve_effective_model_id()
+                )
+                self.effortUpdated.emit(
+                    list(self._effort_options), self._current_effort_id
+                )
+            return
+
+        self.set_model(target)
+        if raw_eff and self._effort_config_id:
+            self.set_effort(raw_eff)
+
     def set_model(self, model_id: str) -> None:
         """Switch the active model on the running ACP session (or queue if connecting)."""
         target = (model_id or "").strip()
@@ -760,10 +984,20 @@ class AcpClient(QObject):
         if not self._session_id or not self.is_running:
             self._queued_model_id = target
             return
+        mname = self._model_name_for_id(target)
+        base_id, embedded_eff = _split_model_effort_suffix(target, mname)
+        if (
+            self._model_config_id
+            and base_id in self._config_model_ids
+            and target not in self._config_model_ids
+        ):
+            self.set_model_and_effort(target, embedded_eff)
+            return
         if target == self._current_model_id:
             self._queued_model_id = None
             return
         self._queued_model_id = None
+        self._pending_effort_id = None
         self._pending_model_id = target
         if self._model_config_id:
             self._pending_model_fallback = target
@@ -785,18 +1019,23 @@ class AcpClient(QObject):
 
     def set_effort(self, effort_id: str) -> None:
         """Set the active reasoning/effort level on the ACP session and persist it."""
-        target = (effort_id or "").strip()
-        if not target:
+        raw_target = (effort_id or "").strip()
+        if not raw_target:
             return
+        target = _match_effort_option_id(raw_target, self._effort_options) or raw_target
         save_effort_level(target, model_cache_key())
         if not self._session_id or not self.is_running:
             self._queued_effort_id = target
             self._current_effort_id = target
-            self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
+            if self._effort_options:
+                self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
             return
         self._queued_effort_id = None
         if self._effort_config_id:
-            if target == self._current_effort_id:
+            if target == self._current_effort_id and not self._pending_effort_id:
+                self.modelsUpdated.emit(
+                    self._available_models, self._resolve_effective_model_id()
+                )
                 self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
                 return
             self._pending_effort_id = target
@@ -812,31 +1051,26 @@ class AcpClient(QObject):
             return
 
         # Fallback for CLIs that encode effort into model IDs (e.g. 'gemini-3-pro-high')
-        target_low = target.lower()
-        cur_low = (self._current_model_id or "").lower()
-        cur_base = cur_low
-        for suffix in ("-low", "-medium", "-high", "-xhigh", "-max", "-minimal", "/low", "/medium", "/high", "/xhigh", "/max", "/minimal"):
-            if cur_low.endswith(suffix):
-                cur_base = cur_low[: -len(suffix)]
-                break
+        target_aliases = _effort_aliases(target)
+        cur_id = (self._current_model_id or "").strip()
+        cur_name = self._model_name_for_id(cur_id)
+        cur_base, _cur_eff = _split_model_effort_suffix(cur_id, cur_name)
+        cur_base_low = cur_base.lower()
+        cur_family = cur_name.rsplit("(", 1)[0].strip().lower() if "(" in cur_name else cur_name.lower()
 
         best_match: Optional[str] = None
         for item in self._available_models:
-            mid = str(item.get("id") or "")
-            mname = str(item.get("name") or "")
-            mid_low = mid.lower()
-            is_effort_match = (
-                mid_low.endswith(f"-{target_low}")
-                or mid_low.endswith(f"/{target_low}")
-                or f"({target_low})" in mname.lower()
-            )
-            if not is_effort_match:
+            mid = str(item.get("id") or "").strip()
+            mname = str(item.get("name") or "").strip()
+            cand_base, cand_eff = _split_model_effort_suffix(mid, mname)
+            if not cand_eff or not (_effort_aliases(cand_eff) & target_aliases):
                 continue
-            if cur_base and mid_low.startswith(cur_base):
+            cand_family = mname.rsplit("(", 1)[0].strip().lower() if "(" in mname else mname.lower()
+            if (cur_base_low and cand_base.lower() == cur_base_low) or (
+                cur_family and cand_family == cur_family
+            ):
                 best_match = mid
                 break
-            if best_match is None:
-                best_match = mid
 
         if best_match:
             self._current_effort_id = target
@@ -848,9 +1082,16 @@ class AcpClient(QObject):
         self._emit_connected_info()
         self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
 
-    def _parse_config_options(self, config_options: list) -> None:
+    def _parse_config_options(
+        self,
+        config_options: list,
+        preserve_pending_effort: bool = False,
+    ) -> None:
         """Extract model and effort/reasoning config options from ACP configOptions."""
-        for opt in config_options or []:
+        if not config_options:
+            return
+        saw_effort = False
+        for opt in config_options:
             if not isinstance(opt, dict):
                 continue
             oid = str(opt.get("id") or "").strip()
@@ -860,11 +1101,20 @@ class AcpClient(QObject):
                 if opt.get("currentValue"):
                     self._current_model_id = str(opt.get("currentValue"))
                 choices = _flatten_config_choices(opt.get("options") or [])
-                if choices and not self._available_models:
-                    self._available_models = choices
+                if choices:
+                    self._config_model_ids = {
+                        str(c.get("id") or "").strip()
+                        for c in choices
+                        if str(c.get("id") or "").strip()
+                    }
+                    if not self._available_models:
+                        self._available_models = choices
             elif _is_effort_config_option(opt):
+                saw_effort = True
                 self._effort_config_id = oid or cat or "thought_level"
-                if opt.get("currentValue") is not None:
+                if opt.get("currentValue") is not None and not (
+                    preserve_pending_effort and self._pending_effort_id
+                ):
                     self._current_effort_id = str(opt.get("currentValue") or "").strip()
                 raw_choices = _flatten_config_choices(opt.get("options") or [])
                 if raw_choices:
@@ -875,6 +1125,10 @@ class AcpClient(QObject):
                         }
                         for c in raw_choices
                     ]
+        if not saw_effort and not (preserve_pending_effort and self._pending_effort_id):
+            self._effort_config_id = ""
+            self._effort_options = []
+            self._current_effort_id = ""
 
     def _emit_connected_info(self) -> None:
         parts = [self._agent_name]
@@ -1090,37 +1344,45 @@ class AcpClient(QObject):
                             self._available_models.append({"id": mid, "name": mname})
 
                 self._model_config_id = ""
+                self._config_model_ids = set()
                 self._effort_config_id = ""
                 self._effort_options = []
                 self._current_effort_id = ""
                 self._parse_config_options(result.get("configOptions") or [])
 
                 self._emit_connected_info()
-                self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                effective_model = self._resolve_effective_model_id()
+                self.modelsUpdated.emit(self._available_models, effective_model)
                 self.effortUpdated.emit(list(self._effort_options), self._current_effort_id)
                 self._set_status("ready")
 
-                if self._queued_model_id and self._queued_model_id != self._current_model_id:
+                queued_eff = self._queued_effort_id
+                self._queued_effort_id = None
+                if self._queued_model_id and self._queued_model_id != effective_model:
                     queued_m = self._queued_model_id
                     self._queued_model_id = None
-                    self.set_model(queued_m)
+                    self.set_model_and_effort(queued_m, queued_eff or "")
                 else:
                     self._queued_model_id = None
-
-                desired_effort = self._queued_effort_id or load_effort_level(
-                    model_cache_key()
-                )
-                self._queued_effort_id = None
-                if (
-                    desired_effort
-                    and self._effort_config_id
-                    and desired_effort != self._current_effort_id
-                    and (
-                        not self._effort_options
-                        or any(o["id"] == desired_effort for o in self._effort_options)
+                    desired_effort = queued_eff or load_effort_level(
+                        model_cache_key()
                     )
-                ):
-                    self.set_effort(desired_effort)
+                    matched_desired = (
+                        _match_effort_option_id(desired_effort, self._effort_options)
+                        or desired_effort
+                        if desired_effort
+                        else ""
+                    )
+                    if (
+                        matched_desired
+                        and self._effort_config_id
+                        and matched_desired != self._current_effort_id
+                        and (
+                            not self._effort_options
+                            or any(o["id"] == matched_desired for o in self._effort_options)
+                        )
+                    ):
+                        self.set_effort(matched_desired)
 
                 if self._queued_prompt is not None:
                     q_text, q_imgs = self._queued_prompt
@@ -1129,13 +1391,17 @@ class AcpClient(QObject):
             elif method in ("session/set_config_option", "session/set_model"):
                 if cfg_kind == "effort":
                     prev_effort = self._current_effort_id
-                    self._parse_config_options(result.get("configOptions") or [])
-                    if self._pending_effort_id and self._current_effort_id == prev_effort:
-                        self._current_effort_id = self._pending_effort_id
+                    pending_eff = self._pending_effort_id
                     self._pending_effort_id = None
+                    self._parse_config_options(result.get("configOptions") or [])
+                    if pending_eff and self._current_effort_id == prev_effort:
+                        self._current_effort_id = pending_eff
                     if self._current_effort_id:
                         save_effort_level(self._current_effort_id, model_cache_key())
                     self._emit_connected_info()
+                    self.modelsUpdated.emit(
+                        self._available_models, self._resolve_effective_model_id()
+                    )
                     self.effortUpdated.emit(
                         list(self._effort_options), self._current_effort_id
                     )
@@ -1148,18 +1414,27 @@ class AcpClient(QObject):
                         or self._pending_model_id
                         or self._current_model_id
                     )
-                    self._parse_config_options(result.get("configOptions") or [])
+                    self._parse_config_options(
+                        result.get("configOptions") or [],
+                        preserve_pending_effort=True,
+                    )
                     if self._model_config_id and result.get("configOptions"):
                         new_id = self._current_model_id or new_id
                     self._pending_model_id = None
                     self._current_model_id = new_id
+                    followup_effort = self._pending_effort_after_model
+                    self._pending_effort_after_model = None
                     self._emit_connected_info()
-                    self.modelsUpdated.emit(self._available_models, self._current_model_id)
-                    if self._effort_options or self._current_effort_id:
-                        self.effortUpdated.emit(
-                            list(self._effort_options), self._current_effort_id
-                        )
-                    self._set_status("ready")
+                    self.modelsUpdated.emit(
+                        self._available_models, self._resolve_effective_model_id()
+                    )
+                    self.effortUpdated.emit(
+                        list(self._effort_options), self._current_effort_id
+                    )
+                    if followup_effort and self._effort_config_id:
+                        self.set_effort(followup_effort)
+                    else:
+                        self._set_status("ready")
             elif method == "session/prompt":
                 self._pending_image_fallback = None
                 stop_reason = result.get("stopReason") or result.get("stop_reason") or "end_turn"
@@ -1196,9 +1471,13 @@ class AcpClient(QObject):
             elif kind in ("config_option_update", "config_options_update"):
                 cfg_opts = update.get("configOptions") or update.get("config_options") or []
                 if isinstance(cfg_opts, list) and cfg_opts:
-                    self._parse_config_options(cfg_opts)
+                    self._parse_config_options(
+                        cfg_opts, preserve_pending_effort=True
+                    )
                     self._emit_connected_info()
-                    self.modelsUpdated.emit(self._available_models, self._current_model_id)
+                    self.modelsUpdated.emit(
+                        self._available_models, self._resolve_effective_model_id()
+                    )
                     self.effortUpdated.emit(
                         list(self._effort_options), self._current_effort_id
                     )

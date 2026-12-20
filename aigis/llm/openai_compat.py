@@ -25,6 +25,7 @@ class OpenAICompatAdapter(LlmAdapter):
         tools: list[dict],
         model: str,
         temperature: float,
+        reasoning_effort: str = "",
     ) -> dict:
         api_msgs: list[dict] = []
         for msg in messages:
@@ -102,6 +103,18 @@ class OpenAICompatAdapter(LlmAdapter):
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        eff = (reasoning_effort or "").strip().lower()
+        low_model = (model or "").strip().lower()
+        if eff and any(
+            tok in low_model
+            for tok in ("o1", "o3", "o4", "gpt-5", "codex", "deepseek-r1", "gpt-oss")
+        ):
+            if eff in ("xhigh", "extra_high", "extra-high", "extra high", "extra"):
+                body["reasoning_effort"] = (
+                    "xhigh" if ("gpt-5" in low_model or "codex" in low_model) else "high"
+                )
+            elif eff in ("low", "medium", "high"):
+                body["reasoning_effort"] = eff
         if tools:
             body["tools"] = [
                 {
@@ -126,11 +139,14 @@ class OpenAICompatAdapter(LlmAdapter):
         temperature: float = 0.2,
         on_text: Optional[Callable[[str], None]] = None,
         cancel_flag: Optional[Callable[[], bool]] = None,
+        reasoning_effort: str = "",
     ) -> AssistantTurn:
         if not model:
             raise LlmError("No model selected. Choose a model in Settings.")
         url = f"{self.base_url}/chat/completions"
-        body = self.build_request_body(messages, tools, model, temperature)
+        body = self.build_request_body(
+            messages, tools, model, temperature, reasoning_effort=reasoning_effort
+        )
         lines = self.transport(
             "POST",
             url,

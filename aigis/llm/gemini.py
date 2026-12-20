@@ -25,6 +25,8 @@ class GeminiAdapter(LlmAdapter):
         messages: list[Message],
         tools: list[dict],
         temperature: float,
+        model: str = "",
+        reasoning_effort: str = "",
     ) -> dict:
         system_texts: list[str] = []
         contents: list[dict] = []
@@ -101,9 +103,20 @@ class GeminiAdapter(LlmAdapter):
                     )
                 contents.append({"role": "user", "parts": parts})
 
+        gen_cfg: dict = {"temperature": float(temperature)}
+        eff = (reasoning_effort or "").strip().lower()
+        low_model = (model or "").strip().lower()
+        if eff and "gemini-2.5" in low_model:
+            budget_map = {"low": 1024, "medium": 8192, "high": 24576, "xhigh": 24576, "extra_high": 24576}
+            if eff in budget_map:
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": budget_map[eff]}
+        elif eff and ("gemini-3" in low_model or "gemini-4" in low_model):
+            level_map = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH", "xhigh": "HIGH", "extra_high": "HIGH"}
+            if eff in level_map:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": level_map[eff]}
         body: dict = {
             "contents": contents,
-            "generationConfig": {"temperature": float(temperature)},
+            "generationConfig": gen_cfg,
         }
         if system_texts:
             body["systemInstruction"] = {
@@ -132,11 +145,18 @@ class GeminiAdapter(LlmAdapter):
         temperature: float = 0.2,
         on_text: Optional[Callable[[str], None]] = None,
         cancel_flag: Optional[Callable[[], bool]] = None,
+        reasoning_effort: str = "",
     ) -> AssistantTurn:
         if not model:
             raise LlmError("No Gemini model selected. Choose a model in Settings.")
         url = f"{self.base_url}/v1beta/models/{model}:streamGenerateContent?alt=sse"
-        body = self.build_request_body(messages, tools, temperature)
+        body = self.build_request_body(
+            messages,
+            tools,
+            temperature,
+            model=model,
+            reasoning_effort=reasoning_effort,
+        )
         lines = self.transport(
             "POST",
             url,

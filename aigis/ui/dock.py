@@ -71,8 +71,47 @@ SUPPORTED_IMAGE_EXTENSIONS = frozenset(
 SUPPORTED_DROP_EXTENSIONS = SUPPORTED_GEO_EXTENSIONS | SUPPORTED_IMAGE_EXTENSIONS
 
 _EFFORT_RE = re.compile(
-    r"^(.+?)\s*\((Low|Medium|High|Extra High|XHigh)\)\s*$", re.IGNORECASE
+    r"^(.+?)\s*\((Low|Medium|High|Extra High|XHigh|Extra|Max|Minimal|None|Off)\)\s*$",
+    re.IGNORECASE,
 )
+
+_EFFORT_ALIAS_GROUPS = (
+    frozenset({"low"}),
+    frozenset({"medium"}),
+    frozenset({"high"}),
+    frozenset({"xhigh", "extra_high", "extra-high", "extra high", "extra"}),
+    frozenset({"max"}),
+    frozenset({"minimal"}),
+    frozenset({"none", "off"}),
+)
+
+
+def _effort_aliases(effort: str) -> set[str]:
+    norm = (effort or "").strip().lower().replace("_", " ").replace("-", " ")
+    norm = " ".join(norm.split())
+    if not norm:
+        return set()
+    keys = {norm, norm.replace(" ", "_"), norm.replace(" ", "-")}
+    for group in _EFFORT_ALIAS_GROUPS:
+        if keys & group:
+            return set(group) | keys
+    return keys
+
+
+def _match_effort_option_id(effort: str, options: list[dict]) -> str:
+    target = _effort_aliases(effort)
+    if not target or not options:
+        return ""
+    for opt in options:
+        oid = str(opt.get("id") or "").strip()
+        if oid and oid.lower() == (effort or "").strip().lower():
+            return oid
+    for opt in options:
+        oid = str(opt.get("id") or "").strip()
+        oname = str(opt.get("name") or "").strip()
+        if oid and ((_effort_aliases(oid) | _effort_aliases(oname)) & target):
+            return oid
+    return ""
 _CANCEL_NOTICE_RE = re.compile(
     r"^\s*(?:Info:\s*)?Operation cancelled(?: by user)?(?:[.!:]\s*)?",
     re.IGNORECASE,
@@ -502,7 +541,7 @@ class AigisDock(QgsDockWidget):
 
         self.model_button = QPushButton(self.tr("Default model ▾"), self.composer_frame)
         self.model_button.setObjectName("AigisModelBtn")
-        self.model_button.setMaximumWidth(155)
+        self.model_button.setMaximumWidth(200)
         self.model_button.setSizePolicy(
             QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
         )
@@ -1033,9 +1072,36 @@ class AigisDock(QgsDockWidget):
 
         target_id = (current_id or "").strip()
         if target_id and target_id not in seen:
-            prefix_match = next(
-                (mid for mid in seen if mid.startswith(target_id)), None
-            )
+            target_low = target_id.lower()
+            prefix_candidates = [
+                mid
+                for mid in seen
+                if mid.lower().startswith(f"{target_low}-")
+                or mid.lower().startswith(f"{target_low}/")
+                or mid.lower().startswith(f"{target_low} ")
+            ]
+            if not prefix_candidates:
+                prefix_candidates = [mid for mid in seen if mid.startswith(target_id)]
+            prefix_match = None
+            eff_aliases = _effort_aliases(self._current_effort_id)
+            if prefix_candidates and eff_aliases:
+                for cand in prefix_candidates:
+                    cand_name = next(
+                        (m["name"] for m in clean_models if m["id"] == cand), cand
+                    )
+                    m_eff = _EFFORT_RE.match(cand_name)
+                    if m_eff and (_effort_aliases(m_eff.group(2)) & eff_aliases):
+                        prefix_match = cand
+                        break
+                    cand_low = cand.lower()
+                    if any(
+                        cand_low.endswith(f"-{a}") or cand_low.endswith(f"/{a}")
+                        for a in eff_aliases
+                    ):
+                        prefix_match = cand
+                        break
+            if prefix_match is None and prefix_candidates:
+                prefix_match = prefix_candidates[0]
             if prefix_match is not None:
                 target_id = prefix_match
             else:
@@ -1066,22 +1132,52 @@ class AigisDock(QgsDockWidget):
         eid = (effort_id or "").strip()
         if not eid:
             return ""
-        for opt in self._effort_options:
-            if str(opt.get("id") or "").strip().lower() == eid.lower():
-                return str(opt.get("name") or eid).strip()
         low = eid.lower()
-        if low in ("xhigh", "extra_high", "extra high"):
+        if low in ("xhigh", "extra_high", "extra-high", "extra high", "extra"):
             return "Extra High"
+        for opt in self._effort_options:
+            if str(opt.get("id") or "").strip().lower() == low:
+                name = str(opt.get("name") or eid).strip()
+                if name.lower() == "extra":
+                    return "Extra High"
+                return name
         return eid.replace("_", " ").title()
+
+    def _find_variant_for_effort(self, effort_id: str) -> Optional[str]:
+        """Return the model variant ID in the active model family matching *effort_id*."""
+        target_aliases = _effort_aliases(effort_id)
+        if not target_aliases or not self._models_list or not self._current_model_id:
+            return None
+        cur_name = next(
+            (m["name"] for m in self._models_list if m["id"] == self._current_model_id),
+            "",
+        )
+        m_cur = _EFFORT_RE.match(cur_name)
+        if not m_cur:
+            return None
+        cur_family = m_cur.group(1).strip().lower()
+        for item in self._models_list:
+            m_cand = _EFFORT_RE.match(item.get("name") or "")
+            if not m_cand:
+                continue
+            if m_cand.group(1).strip().lower() != cur_family:
+                continue
+            if _effort_aliases(m_cand.group(2)) & target_aliases:
+                return item["id"]
+        return None
 
     def _update_model_button_label(self) -> None:
         if not self._models_list:
             base = self.tr("Default model")
         else:
             base = (self.model_combo.currentText() or self._current_model_id or self.tr("Default model")).strip()
-        if self._current_effort_id and not _EFFORT_RE.match(base):
+        if self._current_effort_id:
             eff_name = self._effort_display_name(self._current_effort_id)
-            if eff_name:
+            m_eff = _EFFORT_RE.match(base)
+            if m_eff and eff_name:
+                self.model_button.setText(f"{m_eff.group(1).strip()} ({eff_name}) ▾")
+                return
+            if eff_name and self._effort_options:
                 self.model_button.setText(f"{base} ({eff_name}) ▾")
                 return
         self.model_button.setText(f"{base} ▾")
@@ -1099,20 +1195,42 @@ class AigisDock(QgsDockWidget):
         self._effort_options = clean_opts
         if current_effort_id:
             self._current_effort_id = str(current_effort_id).strip()
+        elif not clean_opts:
+            self._current_effort_id = ""
         elif not self._current_effort_id and clean_opts:
             saved = load_effort_level(model_cache_key())
-            if saved and any(o["id"].lower() == saved.lower() for o in clean_opts):
-                self._current_effort_id = saved
+            matched_saved = _match_effort_option_id(saved, clean_opts)
+            if matched_saved:
+                self._current_effort_id = matched_saved
+        variant_id = self._find_variant_for_effort(self._current_effort_id)
+        if variant_id and variant_id != self._current_model_id:
+            self._current_model_id = variant_id
+            idx = self.model_combo.findData(variant_id)
+            if idx >= 0:
+                self.model_combo.blockSignals(True)
+                self.model_combo.setCurrentIndex(idx)
+                self.model_combo.blockSignals(False)
         has_choices = self.model_combo.count() > 1 or len(self._effort_options) > 1
         self.model_button.setEnabled(has_choices)
         self._update_model_button_label()
 
     def _select_effort_id(self, effort_id: str) -> None:
-        eid = (effort_id or "").strip()
-        if not eid:
+        raw_eid = (effort_id or "").strip()
+        if not raw_eid:
             return
+        eid = _match_effort_option_id(raw_eid, self._effort_options) or raw_eid
         self._current_effort_id = eid
         save_effort_level(eid, model_cache_key())
+        variant_id = self._find_variant_for_effort(eid)
+        if variant_id and variant_id != self._current_model_id:
+            self._current_model_id = variant_id
+            idx = self.model_combo.findData(variant_id)
+            if idx >= 0:
+                self.model_combo.blockSignals(True)
+                self.model_combo.setCurrentIndex(idx)
+                self.model_combo.blockSignals(False)
+            if self._models_list:
+                save_cached_models(self._models_list, variant_id, model_cache_key())
         self._update_model_button_label()
         if self._backend is not None:
             self._ensure_backend_started()
@@ -1160,7 +1278,9 @@ class AigisDock(QgsDockWidget):
                 oname = opt["name"]
                 act = QAction(oname, eff_sub)
                 act.setCheckable(True)
-                act.setChecked(oid.lower() == (self._current_effort_id or "").lower())
+                act.setChecked(
+                    bool(_effort_aliases(oid) & _effort_aliases(self._current_effort_id))
+                )
                 act.triggered.connect(
                     lambda _=False, e=oid: self._select_effort_id(e)
                 )
@@ -1170,25 +1290,37 @@ class AigisDock(QgsDockWidget):
         menu.exec(pos)
 
     def _select_model_variant(self, model_id: str, effort: str = "") -> None:
-        self._select_model_id(model_id)
+        if not model_id:
+            return
         eff = (effort or "").strip()
+        matched_eff = ""
         if eff:
-            self._current_effort_id = eff.lower().replace(" ", "_")
-            save_effort_level(self._current_effort_id, model_cache_key())
-            self._update_model_button_label()
-            if self._backend is not None and hasattr(self._backend, "set_effort"):
-                if self._effort_options:
-                    match = next(
-                        (
-                            o["id"]
-                            for o in self._effort_options
-                            if o["name"].lower() == eff.lower()
-                            or o["id"].lower() == self._current_effort_id
-                        ),
-                        None,
-                    )
-                    if match:
-                        self._backend.set_effort(match)
+            matched_eff = (
+                _match_effort_option_id(eff, self._effort_options)
+                or eff.lower().replace(" ", "_")
+            )
+            self._current_effort_id = matched_eff
+            save_effort_level(matched_eff, model_cache_key())
+        self._current_model_id = model_id
+        idx = self.model_combo.findData(model_id)
+        if idx >= 0:
+            self.model_combo.blockSignals(True)
+            self.model_combo.setCurrentIndex(idx)
+            self.model_combo.blockSignals(False)
+        self._update_model_button_label()
+        if self._models_list:
+            save_cached_models(self._models_list, model_id, model_cache_key())
+        self._refresh_usage_label()
+        if self._backend is not None:
+            self._ensure_backend_started()
+            if hasattr(self._backend, "set_model_and_effort"):
+                self._backend.set_model_and_effort(model_id, matched_eff)
+            else:
+                if hasattr(self._backend, "set_model"):
+                    self._backend.set_model(model_id)
+                if matched_eff and hasattr(self._backend, "set_effort"):
+                    self._backend.set_effort(matched_eff)
+        self._refresh_usage_label()
 
     def _select_model_id(self, model_id: str) -> None:
         if not model_id:

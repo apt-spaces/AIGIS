@@ -1,5 +1,6 @@
 """In-process BYOK multi-provider agent running its LLM loop on a QThread."""
 
+import inspect
 import json
 import threading
 from typing import Callable, Optional
@@ -166,7 +167,7 @@ class _ByokWorker(QObject):
         if models_list:
             self.modelsUpdated.emit(models_list, active)
 
-    @pyqtSlot(object, list, object, object, str, float, int, int)
+    @pyqtSlot(object, list, object, object, str, float, int, int, str)
     def runTurn(
         self,
         adapter: LlmAdapter,
@@ -177,6 +178,7 @@ class _ByokWorker(QObject):
         temperature: float,
         max_steps: int,
         compact_threshold: int,
+        reasoning_effort: str = "",
     ) -> None:
         self._cancelled = False
         try:
@@ -195,14 +197,25 @@ class _ByokWorker(QObject):
                 tools = registry.list_tools(toolsets=active_toolsets) + [
                     LOAD_TOOLSET_DECL
                 ]
-                turn = adapter.stream_chat(
-                    messages=messages,
-                    tools=tools,
-                    model=model,
-                    temperature=temperature,
-                    on_text=self.chunkReady.emit,
-                    cancel_flag=lambda: self._cancelled,
-                )
+                call_kwargs = {
+                    "messages": messages,
+                    "tools": tools,
+                    "model": model,
+                    "temperature": temperature,
+                    "on_text": self.chunkReady.emit,
+                    "cancel_flag": lambda: self._cancelled,
+                }
+                if reasoning_effort:
+                    try:
+                        sig = inspect.signature(adapter.stream_chat)
+                        if "reasoning_effort" in sig.parameters or any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD
+                            for p in sig.parameters.values()
+                        ):
+                            call_kwargs["reasoning_effort"] = reasoning_effort
+                    except (TypeError, ValueError):
+                        pass
+                turn = adapter.stream_chat(**call_kwargs)
 
                 in_tok = int((turn.usage or {}).get("input", 0))
                 out_tok = int((turn.usage or {}).get("output", 0))
@@ -362,7 +375,7 @@ class ByokAgent(QObject):
     modelsUpdated = pyqtSignal(list, str)
     effortUpdated = pyqtSignal(list, str)
 
-    _startWorkerTurn = pyqtSignal(object, list, object, object, str, float, int, int)
+    _startWorkerTurn = pyqtSignal(object, list, object, object, str, float, int, int, str)
     _startFetchModels = pyqtSignal(object, str, str)
     _startCompact = pyqtSignal(object, list, str)
 
@@ -442,11 +455,19 @@ class ByokAgent(QObject):
             "claude-3-7",
             "claude-3.7",
             "claude-4",
+            "claude-5",
             "claude-sonnet-4",
             "claude-opus-4",
+            "claude-haiku-4",
+            "claude-sonnet-5",
+            "claude-opus-5",
             "gemini-2.5",
             "gemini-3",
+            "gemini-4",
             "deepseek-r1",
+            "qwen3",
+            "qwq",
+            "gpt-oss",
         )
         if any(tok in low for tok in reasoning_prefixes):
             return [
@@ -550,9 +571,17 @@ class ByokAgent(QObject):
         else:
             self._effort = ""
 
+        self._available_efforts = self._efforts_for_model(self._model)
+        saved_effort = load_effort_level(model_cache_key(cfg))
+        if self._available_efforts:
+            valid_ids = {e["id"] for e in self._available_efforts}
+            self._effort = saved_effort if saved_effort in valid_ids else "medium"
+        else:
+            self._effort = ""
         model_label = self._model or "(no model)"
         self.connectedInfo.emit(f"BYOK • {cfg.byok_provider} • {model_label}")
         self.modelsUpdated.emit(list(self._available_models), self._model)
+        self.effortUpdated.emit(list(self._available_efforts), self._effort)
         self.effortUpdated.emit(list(self._available_efforts), self._effort)
         self._set_status("ready")
 
@@ -571,9 +600,17 @@ class ByokAgent(QObject):
             cfg.byok_model = self._model
             save_config(cfg)
         save_cached_models(self._available_models, self._model, model_cache_key(cfg))
+        self._available_efforts = self._efforts_for_model(self._model)
+        saved_effort = load_effort_level(model_cache_key(cfg))
+        if self._available_efforts:
+            valid_ids = {e["id"] for e in self._available_efforts}
+            self._effort = saved_effort if saved_effort in valid_ids else "medium"
+        else:
+            self._effort = ""
         model_label = self._model or "(no model)"
         self.connectedInfo.emit(f"BYOK • {cfg.byok_provider} • {model_label}")
         self.modelsUpdated.emit(list(self._available_models), self._model)
+        self.effortUpdated.emit(list(self._available_efforts), self._effort)
 
     def set_model(self, model_id: str) -> None:
         """Switch active BYOK model and persist to QgsSettings while keeping cached list."""
@@ -707,6 +744,7 @@ class ByokAgent(QObject):
             self._temperature,
             self._max_steps,
             self._compact_threshold,
+            self._effort,
         )
 
     def _on_worker_finished(self, stop_reason: str) -> None:

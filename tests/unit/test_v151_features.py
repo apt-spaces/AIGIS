@@ -18,6 +18,10 @@ from qgis.PyQt.QtWidgets import (
 from qgis.core import QgsApplication, QgsSettings
 
 from aigis.agent.byok_agent import ByokAgent
+from aigis.llm.anthropic import AnthropicAdapter
+from aigis.llm.base import Message
+from aigis.llm.gemini import GeminiAdapter
+from aigis.llm.openai_compat import OpenAICompatAdapter
 from aigis.bridge.acp_client import (
     AcpClient,
     _is_effort_config_option,
@@ -687,6 +691,178 @@ class V151FeaturesTests(unittest.TestCase):
         finally:
             dock.close()
             dock.deleteLater()
+
+    # ------------------------------------------------------------------
+    # Item 4b: Regression test for ACP dual configOptions vs variants & BYOK effort params
+    # ------------------------------------------------------------------
+    def test_item4b_effort_switching_no_snapback_and_byok_params(self):
+        client = AcpClient()
+        dock = AigisDock()
+        sent_payloads: list[dict] = []
+        client._send_json = lambda p: sent_payloads.append(p)
+        client.modelsUpdated.connect(dock._on_models_updated)
+        client.effortUpdated.connect(dock._on_effort_updated)
+        dock._backend = client
+
+        avail_models = [
+            {"modelId": "gemini-4-neon-high", "name": "Gemini Neon (High)"},
+            {"modelId": "gemini-4-neon-low", "name": "Gemini Neon (Low)"},
+            {"modelId": "gemini-4-hydrogen-high", "name": "Gemini Hydrogen (High)"},
+            {"modelId": "gemini-4-hydrogen-xhigh", "name": "Gemini Hydrogen (XHigh)"},
+            {"modelId": "gemini-4-hydrogen-medium", "name": "Gemini Hydrogen (Medium)"},
+            {"modelId": "gemini-4-hydrogen-low", "name": "Gemini Hydrogen (Low)"},
+            {"modelId": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+        ]
+        cfg_model_opt = {
+            "id": "model",
+            "category": "model",
+            "currentValue": "gemini-4-hydrogen",
+            "options": [
+                {"value": "gemini-4-neon", "name": "Gemini Neon"},
+                {"value": "gemini-4-hydrogen", "name": "Gemini Hydrogen"},
+                {"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+            ],
+        }
+        cfg_effort_opt = {
+            "id": "thought_level",
+            "category": "thought_level",
+            "currentValue": "high",
+            "options": [
+                {"value": "low", "name": "Low"},
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"},
+                {"value": "xhigh", "name": "Extra"},
+            ],
+        }
+
+        try:
+            client._pending_methods[1] = "session/new"
+            client.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "sessionId": "s-dual",
+                        "models": {
+                            "currentModelId": "gemini-4-hydrogen-high",
+                            "availableModels": avail_models,
+                        },
+                        "configOptions": [cfg_model_opt, cfg_effort_opt],
+                    },
+                }
+            )
+            self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-high")
+            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (High) ▾")
+
+            # Selecting Low variant inside same model family must only send thought_level (not model)
+            sent_payloads.clear()
+            with patch.object(AcpClient, "is_running", new_callable=PropertyMock, return_value=True):
+                dock._select_model_variant("gemini-4-hydrogen-low", "Low")
+            self.assertEqual(len(sent_payloads), 1)
+            self.assertEqual(sent_payloads[0]["params"]["configId"], "thought_level")
+            self.assertEqual(sent_payloads[0]["params"]["value"], "low")
+            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Low) ▾")
+
+            # Agent replies with base model ID + thought_level=low -> must NOT snap back to High!
+            rpc_id = sent_payloads[0]["id"]
+            cfg_effort_low = dict(cfg_effort_opt, currentValue="low")
+            client.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {"configOptions": [cfg_model_opt, cfg_effort_low]},
+                }
+            )
+            self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-low")
+            self.assertEqual(dock._current_effort_id, "low")
+            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Low) ▾")
+
+            # Selecting Extra High variant maps 'Extra High' -> 'xhigh'
+            sent_payloads.clear()
+            with patch.object(AcpClient, "is_running", new_callable=PropertyMock, return_value=True):
+                dock._select_model_variant("gemini-4-hydrogen-xhigh", "Extra High")
+            self.assertEqual(len(sent_payloads), 1)
+            self.assertEqual(sent_payloads[0]["params"]["configId"], "thought_level")
+            self.assertEqual(sent_payloads[0]["params"]["value"], "xhigh")
+            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Extra High) ▾")
+
+            # Agent replies with xhigh -> stays Extra High
+            rpc_id2 = sent_payloads[0]["id"]
+            cfg_effort_xhigh = dict(cfg_effort_opt, currentValue="xhigh")
+            client.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id2,
+                    "result": {"configOptions": [cfg_model_opt, cfg_effort_xhigh]},
+                }
+            )
+            self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-xhigh")
+            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Extra High) ▾")
+
+            # Selecting via Effort / Reasoning submenu updates variant & button label directly
+            sent_payloads.clear()
+            with patch.object(AcpClient, "is_running", new_callable=PropertyMock, return_value=True):
+                dock._select_effort_id("medium")
+            self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-medium")
+            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Medium) ▾")
+            self.assertEqual(sent_payloads[0]["params"]["value"], "medium")
+
+            # Switching to a model WITHOUT thought_level clears effort options
+            sent_payloads.clear()
+            with patch.object(AcpClient, "is_running", new_callable=PropertyMock, return_value=True):
+                dock._select_model_id("gemini-pro-orchestrator-neon")
+            rpc_id3 = sent_payloads[0]["id"]
+            cfg_orch = dict(cfg_model_opt, currentValue="gemini-pro-orchestrator-neon")
+            client.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id3,
+                    "result": {"configOptions": [cfg_orch]},
+                }
+            )
+            self.assertEqual(client.available_efforts, [])
+            self.assertEqual(dock._effort_options, [])
+            self.assertEqual(dock.model_button.text(), "Orchestrator (Neon) ▾")
+        finally:
+            dock.close()
+            dock.deleteLater()
+
+        # Non-configOptions fallback must stay inside same model family
+        client_fam = AcpClient()
+        client_fam._session_id = "s-fam"
+        client_fam._current_model_id = "gemini-4-hydrogen-high"
+        client_fam._available_models = [
+            {"id": "gemini-4-neon-low", "name": "Gemini Neon (Low)"},
+            {"id": "gemini-4-hydrogen-high", "name": "Gemini Hydrogen (High)"},
+            {"id": "gemini-4-hydrogen-low", "name": "Gemini Hydrogen (Low)"},
+        ]
+        with patch.object(AcpClient, "is_running", new_callable=PropertyMock, return_value=True):
+            with patch.object(client_fam, "set_model") as mock_sm:
+                client_fam.set_effort("low")
+                mock_sm.assert_called_once_with("gemini-4-hydrogen-low")
+
+        # BYOK _on_worker_models_fetched emits effortUpdated + adapters forward reasoning_effort
+        byok = ByokAgent(MagicMock())
+        eff_emits = []
+        byok.effortUpdated.connect(lambda opts, cur: eff_emits.append((opts, cur)))
+        byok._model = "gemini-4-neon"
+        byok._on_worker_models_fetched([{"id": "gemini-4-neon", "name": "gemini-4-neon"}], "gemini-4-neon")
+        self.assertTrue(eff_emits)
+        self.assertEqual(len(eff_emits[-1][0]), 3)
+
+        msgs = [Message(role="user", content="Hi")]
+        oai_body = OpenAICompatAdapter().build_request_body(msgs, [], "gpt-5", 0.2, reasoning_effort="xhigh")
+        self.assertEqual(oai_body["reasoning_effort"], "xhigh")
+
+        gem_body_25 = GeminiAdapter().build_request_body(msgs, [], 0.2, model="gemini-2.5-pro", reasoning_effort="high")
+        self.assertEqual(gem_body_25["generationConfig"]["thinkingConfig"]["thinkingBudget"], 24576)
+        gem_body_4 = GeminiAdapter().build_request_body(msgs, [], 0.2, model="gemini-4-neon", reasoning_effort="low")
+        self.assertEqual(gem_body_4["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW")
+
+        ant_body = AnthropicAdapter().build_request_body(msgs, [], "claude-sonnet-4", 0.2, reasoning_effort="high")
+        self.assertEqual(ant_body["thinking"]["type"], "enabled")
+        self.assertGreater(ant_body["max_tokens"], ant_body["thinking"]["budget_tokens"])
+        self.assertNotIn("temperature", ant_body)
 
 
 if __name__ == "__main__":
