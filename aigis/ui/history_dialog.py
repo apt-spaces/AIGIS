@@ -123,7 +123,7 @@ class HistoryDialog(QDialog):
         self.delete_btn.setObjectName("AigisHistoryDeleteBtn")
         self.delete_btn.setIconSize(QSize(14, 14))
         self.delete_btn.setToolTip(
-            self.tr("Delete selected session(s) — hold Ctrl or Shift to select multiple")
+            self.tr("Delete selected session(s). Hold Ctrl or Shift to select multiple.")
         )
         self.delete_btn.clicked.connect(self._on_delete)
         btn_row.addWidget(self.delete_btn)
@@ -146,14 +146,14 @@ class HistoryDialog(QDialog):
         dark = is_dark(self)
         pal = card_colors(dark)
         u = pal["ui"]
-        self.delete_btn.setIcon(svg_icon("trash", u["danger"], 14))
+        self.delete_btn.setIcon(svg_icon("trash", u["danger_text"], 14))
         self.count_label.setStyleSheet(f"color: {u['muted']}; font-size: 11px;")
         self.setStyleSheet(
             dialog_stylesheet(dark, "AigisHistoryDialog")
             + f"""
             QLineEdit#AigisHistorySearch {{ background-color: {u['panel']}; color: {u['text']};
-                border: 1px solid {u['border']}; border-radius: 8px; padding: 6px 10px; font-size: 11.5px; }}
-            QLineEdit#AigisHistorySearch:focus {{ border-color: {u['accent']}; }}
+                border: 1px solid {u['border_ui']}; border-radius: 8px; padding: 6px 10px; font-size: 11.5px; }}
+            QLineEdit#AigisHistorySearch:focus {{ border: 2px solid {u['focus']}; }}
             QPushButton#AigisSelectAllBtn {{ background: transparent; border: none;
                 color: {u['accent']}; font-size: 11px; font-weight: 600; padding: 2px 4px; }}
             QPushButton#AigisSelectAllBtn:hover {{ text-decoration: underline; }}
@@ -163,15 +163,15 @@ class HistoryDialog(QDialog):
             QListWidget#AigisHistoryList::item:hover {{ background-color: {u['ghost_hover']};
                 border-color: {u['accent_border']}; }}
             QListWidget#AigisHistoryList::item:selected {{ background-color: {u['accent']};
-                color: #FFFFFF; border-color: {u['accent']}; }}
+                color: {u['on_accent']}; border-color: {u['accent']}; }}
             QScrollArea#AigisHistoryPreview, QWidget#AigisHistoryPreviewBody {{
                 background-color: {u['panel']}; border: 1px solid {u['border']}; border-radius: 10px; }}
             QWidget#AigisHistoryPreviewBody {{ border: none; }}
-            QPushButton#AigisHistoryDeleteBtn {{ background-color: transparent; color: {u['danger']};
+            QPushButton#AigisHistoryDeleteBtn {{ background-color: transparent; color: {u['danger_text']};
                 border: 1px solid {u['danger']}; border-radius: 8px; padding: 5px 12px; font-weight: 600; }}
-            QPushButton#AigisHistoryDeleteBtn:hover {{ background-color: {u['danger']}; color: #FFFFFF; }}
+            QPushButton#AigisHistoryDeleteBtn:hover {{ background-color: {u['danger_hover']}; color: #FFFFFF; }}
             QPushButton#AigisHistoryDeleteBtn:disabled {{ color: {u['muted']}; border-color: {u['border']}; }}
-            QPushButton#AigisHistoryOpenBtn {{ background-color: {u['accent']}; color: #FFFFFF;
+            QPushButton#AigisHistoryOpenBtn {{ background-color: {u['accent']}; color: {u['on_accent']};
                 border: none; border-radius: 8px; padding: 6px 16px; font-weight: 600; }}
             QPushButton#AigisHistoryOpenBtn:hover {{ background-color: {u['accent_hover']}; }}
             QPushButton#AigisHistoryOpenBtn:disabled {{ background-color: {u['border']}; color: {u['muted']}; }}
@@ -245,6 +245,7 @@ class HistoryDialog(QDialog):
                     content,
                     parent=self.preview_container,
                     show_actions=False,
+                    mentions=m.get("mentions"),
                 )
             insert_idx = max(0, self.preview_layout.count() - 1)
             self.preview_layout.insertWidget(insert_idx, card)

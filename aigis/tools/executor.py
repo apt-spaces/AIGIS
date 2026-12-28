@@ -8,11 +8,30 @@ import uuid
 from qgis.PyQt.QtCore import QObject, pyqtSignal
 from qgis.core import QgsSettings
 
+from ..scripting.ast_guard import is_turbo_safe_pyqgis_script
 from .registry import ToolError, ToolRegistry, ToolRisk
 
 
-def needs_confirmation(risk: ToolRisk, mode: Optional[str] = None) -> bool:
-    """Return True if a tool with *risk* requires user approval under active permission mode."""
+TIER3_RISKS = frozenset(
+    {ToolRisk.DESTRUCTIVE, ToolRisk.IRREVERSIBLE, ToolRisk.CODE}
+)
+
+
+def needs_confirmation(
+    risk: ToolRisk,
+    mode: Optional[str] = None,
+    tool_name: str = "",
+    args: Optional[dict] = None,
+) -> bool:
+    """Return True if a tool with *risk* requires user approval under active permission mode.
+
+    4x3 Permission Matrix:
+    - review:  ask for every tool (READ, REVERSIBLE, CODE, DESTRUCTIVE, IRREVERSIBLE).
+    - default: auto-run READ; ask for REVERSIBLE, CODE, DESTRUCTIVE, IRREVERSIBLE.
+    - auto:    auto-run READ and REVERSIBLE (including remove_layer); ask for CODE, DESTRUCTIVE, IRREVERSIBLE.
+    - turbo:   auto-run READ, REVERSIBLE, and non-destructive run_pyqgis_script; always ask for
+               DESTRUCTIVE, IRREVERSIBLE, and destructive scripts.
+    """
     if mode is not None:
         perm_mode = (mode or "default").strip().lower()
     else:
@@ -20,21 +39,29 @@ def needs_confirmation(risk: ToolRisk, mode: Optional[str] = None) -> bool:
             QgsSettings().value("aigis/permission_mode", "", type=str) or ""
         ).strip().lower()
 
-    if perm_mode == "turbo":
-        return False
     if perm_mode == "review":
-        return risk != ToolRisk.READ
-    if perm_mode == "auto":
-        return risk in (ToolRisk.IRREVERSIBLE, ToolRisk.CODE)
-
-    # Default mode (or unset legacy config): READ/REVERSIBLE auto-run, DESTRUCTIVE obeys confirm_destructive
-    if risk in (ToolRisk.IRREVERSIBLE, ToolRisk.CODE):
         return True
-    if risk == ToolRisk.DESTRUCTIVE:
-        return bool(
-            QgsSettings().value("aigis/confirm_destructive", True, type=bool)
-        )
-    return False
+
+    if risk == ToolRisk.READ:
+        return False
+
+    if risk == ToolRisk.REVERSIBLE:
+        return perm_mode not in ("auto", "turbo")
+
+    if (
+        perm_mode == "turbo"
+        and risk == ToolRisk.CODE
+        and (tool_name or "").strip().lower() == "run_pyqgis_script"
+        and isinstance(args, dict)
+        and isinstance(args.get("code"), str)
+        and is_turbo_safe_pyqgis_script(args["code"])
+    ):
+        return False
+
+    if risk in TIER3_RISKS:
+        return True
+
+    return True
 
 
 class ToolExecutor(QObject):
@@ -75,7 +102,7 @@ class ToolExecutor(QObject):
             callback({"ok": False, "result": None, "error": err})
             return call_id
 
-        if needs_confirmation(spec.risk):
+        if needs_confirmation(spec.risk, tool_name=name, args=clean_args):
             self._pending[call_id] = (name, clean_args, callback)
             self.confirmationRequested.emit(
                 call_id, name, clean_args, spec.risk.value

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
   <title>step_ok</title>
-  <g id="Layer_1" data-name="Layer 1">
-    <circle id="step_ok_ring" cx="12" cy="12" r="9" fill="none" stroke="#12192c" stroke-width="2" stroke-miterlimit="10"/>
-    <polyline id="step_ok_check" points="8.5,12.2 11,14.8 15.8,9.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="Layer_1">
+  <polygon points="8.2,3.5 15.8,3.5 20.5,8.2 20.5,15.8 15.8,20.5 8.2,20.5 3.5,15.8 3.5,8.2" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <polyline points="8,12.2 10.8,15 16.2,9.2" fill="none" stroke="#12192c" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
 </svg>

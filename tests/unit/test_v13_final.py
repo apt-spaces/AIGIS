@@ -38,7 +38,7 @@ class V13FinalTests(unittest.TestCase):
         ]
         grouped = group_models_by_effort(models)
         self.assertEqual(len(grouped), 2)
-        self.assertEqual(grouped[0][0], "Gemini 4 Neon")
+        self.assertEqual(grouped[0][0], "Gemini Neon")
         self.assertEqual([e["effort"] for e in grouped[0][1]], ["Low", "High", "Extra High"])
         self.assertEqual(grouped[1][0], "Ollama Llama3")
 

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
   <title>arrow_down</title>
-  <g id="Layer_1" data-name="Layer 1">
-    <line id="arrow_down_shaft" x1="12" y1="5" x2="12" y2="19" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <polyline id="arrow_down_head" points="5.5,12.5 12,19 18.5,12.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="Layer_1">
+  <path d="M12 4.5V16.5" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linecap="square"/>
+  <path d="M7 12.5L12 18.5L17 12.5" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <circle cx="12" cy="4.5" r="1.4" fill="#12192c"/>
+  </g>
 </svg>

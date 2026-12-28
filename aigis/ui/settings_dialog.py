@@ -1,12 +1,15 @@
-"""Settings dialog with 5 tabs (General, CLI, API-Key, Users, Help), ? hints, and live i18n."""
+"""Settings dialog with a collapsible left sidebar and 6 pages (General, CLI, API-Key, Users, Help, About)."""
 
 import html
 import os
 import re
+import sys
 from typing import Optional
 
-from qgis.PyQt.QtCore import QPoint, QSize, Qt, QTimer
+from qgis.PyQt.QtCore import QPoint, QSize, Qt, QTimer, QUrl, qVersion
+from qgis.PyQt.QtGui import QDesktopServices, QKeySequence
 from qgis.PyQt.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -19,6 +22,8 @@ from qgis.PyQt.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -31,6 +36,12 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from qgis.core import Qgis, QgsSettings
+
+try:
+    from qgis.PyQt.QtGui import QShortcut
+except ImportError:  # Qt5 places QShortcut in QtWidgets
+    from qgis.PyQt.QtWidgets import QShortcut
 
 from ..bridge.acp_client import resolve_cli_status
 from ..i18n.translator import SUPPORTED_LANGUAGES, JsonTranslator, resolve_language
@@ -47,14 +58,99 @@ from ..storage.settings import (
     save_cached_models,
     save_config,
 )
-from .icons import svg_icon
-from .notification_toast import notifications_enabled, set_notifications_enabled
-from .theme import card_colors, dialog_palette, dialog_stylesheet, is_dark
+from ..storage.skills import SkillInfo, discover_skills
+from .bug_report import (
+    build_system_info_text,
+    detect_qt_binding,
+    read_plugin_version,
+    sanitize_path,
+)
+from .icons import brand_pixmap, svg_icon, svg_pixmap
+from .native_notify import notifications_enabled, set_notifications_enabled
+from .theme import FONT_FAMILY, card_colors, dialog_palette, dialog_stylesheet, is_dark, mention_colors
+
+SIDEBAR_WIDTH_EXPANDED = 148
+SIDEBAR_WIDTH_COLLAPSED = 48
+SIDEBAR_SETTING_KEY = "aigis/settings_sidebar_collapsed"
+GITHUB_URL = "https://github.com/apt-spaces/AIGIS"
+LICENSE_NAME = "GPL-3.0"
+TAB_GENERAL = 0
+TAB_CLI = 1
+TAB_API_KEY = 2
+TAB_SKILLS = 3
+TAB_USERS = 4
+TAB_HELP = 5
+TAB_ABOUT = 6
+_NAV_ICONS = (
+    "nav_general",
+    "nav_cli",
+    "nav_apikey",
+    "nav_skills",
+    "nav_users",
+    "nav_help",
+    "nav_about",
+)
+
+
+def sidebar_collapsed_setting() -> bool:
+    """Return the saved sidebar state (True when collapsed to 48 px icon rail)."""
+    try:
+        return bool(QgsSettings().value(SIDEBAR_SETTING_KEY, False, type=bool))
+    except Exception:
+        return False
+
+
+def _rail_palette(dark: bool) -> dict[str, str]:
+    """Return calm WCAG AA color tokens for the unified Settings rail and About page."""
+    u = card_colors(dark)["ui"]
+    return {
+        "text": u["text"],
+        "muted": u["muted"],
+        "surface": u["surface"],
+        "panel": u["panel"],
+        "primary": u["accent"],
+        "primary_text": u["on_accent"],
+        "active_bg": u["accent_soft"],
+        "active_border": u["accent_border"],
+        "active_fg": u["ok"],
+        "link": u["link"],
+        "focus": u["focus"],
+        "border": u["border"],
+        "border_ui": u["border_ui"],
+        "hover": u["ghost_hover"],
+    }
+
+
+class _RailButton(QPushButton):
+    """Keyboard-accessible sidebar item: Enter/Space activates, Up/Down moves focus."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAutoDefault(False)
+        self.setDefault(False)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(32)
+
+    def keyPressEvent(self, event) -> None:
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+            self.click()
+            return
+        if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+            event.accept()
+            self.focusNextPrevChild(key == Qt.Key.Key_Down)
+            return
+        super().keyPressEvent(event)
 
 
 def _N(text: str) -> str:
     """Identity marker so i18n collectors discover static translatable strings."""
     return text
+
+
+_SKILL_SOURCE_KEYS = (_N("Built-in"), _N("User"), _N("Project"))
 
 
 _CODE_SPAN_RE = re.compile(r"`([^`]+)`")
@@ -66,7 +162,7 @@ def _format_inline_code(text: str, code_bg: str) -> str:
     return _CODE_SPAN_RE.sub(
         lambda m: (
             f"<code style='background-color: {code_bg}; padding: 1px 4px; "
-            f"border-radius: 4px; font-family: Consolas, monospace; font-size: 11px;'>"
+            f"border-radius: 4px; font-family: \"{FONT_FAMILY}\"; font-weight: 600; font-size: 11px;'>"
             f"{m.group(1)}</code>"
         ),
         escaped,
@@ -109,7 +205,7 @@ HELP_TOPICS: list[tuple[str, list[str]]] = [
             _N("Review asks for Approve or Reject before every layer change, SQL write, or script."),
             _N("Default runs read and reversible layer edits automatically, and asks before destructive actions or PyQGIS code."),
             _N("Auto only asks before irreversible actions or PyQGIS scripts."),
-            _N("Turbo runs all tools without confirmation prompts. Use only on scratch projects."),
+            _N("Turbo runs tools and non-destructive scripts automatically, while permanent file deletion or system commands always require manual approval."),
             _N("Click the Undo button in the panel header to roll back reversible changes from the latest task."),
         ],
     ),
@@ -192,7 +288,7 @@ class _HintPopup(QFrame):
 
 
 class SettingsDialog(QDialog):
-    """5-tab configuration dialog for AIGIS: General, CLI, API-Key, Users, Help."""
+    """6-page configuration dialog with collapsible sidebar: General, CLI, API-Key, Users, Help, About."""
 
     def __init__(
         self,
@@ -204,7 +300,8 @@ class SettingsDialog(QDialog):
     ):
         super().__init__(parent)
         self.setObjectName("AigisSettingsDialog")
-        self.resize(580, 480)
+        self.resize(680, 540)
+        self.setMinimumWidth(460)
         self._mcp_url = mcp_url
         self._conn_file_path = conn_file_path
         self._memory_store = memory_store or MemoryStore()
@@ -215,36 +312,64 @@ class SettingsDialog(QDialog):
         self._active_popup: Optional[_HintPopup] = None
         self._live_translator: Optional[JsonTranslator] = None
         self._shown_once = False
+        self._dark = False
+        self._sidebar_collapsed = False
+        self._copy_reset_timer: Optional[QTimer] = None
 
         self.help_buttons: list[QPushButton] = []
         self.help_topics: list[tuple[QToolButton, QLabel]] = []
         self._help_Specs: dict[str, tuple[str, str, str, str]] = {}
 
         root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self._root_layout = root
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self._body_layout = body
+        self.sidebar = QFrame(self)
+        self.sidebar.setObjectName("AigisSettingsRail")
+        body.addWidget(self.sidebar, 0)
+
         self.tabs = QTabWidget(self)
-        root.addWidget(self.tabs, 1)
+        self.tabs.tabBar().hide()
+        body.addWidget(self.tabs, 1)
+        root.addLayout(body, 1)
 
         self._build_general_tab()
         self._build_cli_tab()
         self._build_api_key_tab()
+        self._build_skills_tab()
         self._build_users_tab()
         self._build_help_tab()
+        self._build_about_tab()
+        self._build_sidebar()
 
+        self.footer_frame = QFrame(self)
+        self.footer_frame.setObjectName("AigisSettingsFooter")
+        footer_lay = QHBoxLayout(self.footer_frame)
+        footer_lay.setContentsMargins(14, 9, 16, 9)
+        footer_lay.setSpacing(8)
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel,
-            self,
+            self.footer_frame,
         )
         self.button_box.accepted.connect(self._on_accept)
         self.button_box.rejected.connect(self.reject)
-        root.addWidget(self.button_box)
+        footer_lay.addWidget(self.button_box)
+        root.addWidget(self.footer_frame, 0)
 
         self._load_into_ui()
         self._sync_live_translator()
         self.retranslate_ui()
         self.apply_theme()
+        self.set_sidebar_collapsed(sidebar_collapsed_setting(), persist=False)
         if isinstance(initial_tab, int) and 0 <= initial_tab < self.tabs.count():
             self.tabs.setCurrentIndex(initial_tab)
+        self._sync_rail_selection()
 
     def _t(self, text: str) -> str:
         """Translate *text* using the currently selected UI language inside the dialog."""
@@ -330,6 +455,22 @@ class SettingsDialog(QDialog):
         self.style_combo.addItem("", "normal")
         self.style_combo.addItem("", "concise")
         form.addRow(self.style_lbl, self._wrap_with_help(self.style_combo, "response_style", tab))
+
+        anim_lbl_row = QHBoxLayout()
+        anim_lbl_row.setContentsMargins(0, 0, 0, 0)
+        anim_lbl_row.setSpacing(6)
+        self.anim_icon_lbl = QLabel(tab)
+        self.anim_icon_lbl.setFixedSize(16, 16)
+        self.anim_lbl = QLabel("", tab)
+        anim_lbl_row.addWidget(self.anim_icon_lbl)
+        anim_lbl_row.addWidget(self.anim_lbl)
+        anim_lbl_widget = QWidget(tab)
+        anim_lbl_widget.setLayout(anim_lbl_row)
+        self.anim_combo = QComboBox(tab)
+        self.anim_combo.addItem("", "subtle")
+        self.anim_combo.addItem("", "reduced")
+        self.anim_combo.addItem("", "off")
+        form.addRow(anim_lbl_widget, self._wrap_with_help(self.anim_combo, "welcome_animation", tab))
 
         layout.addLayout(form)
 
@@ -473,6 +614,207 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
         self.tabs.addTab(tab, "API-Key")
 
+    def _build_skills_tab(self) -> None:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        self.skills_intro_lbl = self._hint_label("", tab)
+        layout.addWidget(self.skills_intro_lbl)
+
+        self.skills_search_edit = QLineEdit(tab)
+        self.skills_search_edit.setObjectName("AigisSkillsSearch")
+        self.skills_search_edit.textChanged.connect(self._render_skills_rows)
+        layout.addWidget(self.skills_search_edit)
+
+        self._skills_scroll = QScrollArea(tab)
+        self._skills_scroll.setWidgetResizable(True)
+        self._skills_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._skills_container = QWidget(self._skills_scroll)
+        self._skills_list_layout = QVBoxLayout(self._skills_container)
+        self._skills_list_layout.setContentsMargins(0, 0, 2, 0)
+        self._skills_list_layout.setSpacing(6)
+        self._skills_list_layout.addStretch(1)
+        self._skills_scroll.setWidget(self._skills_container)
+        layout.addWidget(self._skills_scroll, 1)
+
+        self.custom_dirs_lbl = QLabel("", tab)
+        layout.addWidget(self.custom_dirs_lbl)
+
+        self.custom_dirs_list = QListWidget(tab)
+        self.custom_dirs_list.setMaximumHeight(88)
+        layout.addWidget(self.custom_dirs_list)
+
+        dir_btn_row = QHBoxLayout()
+        dir_btn_row.setContentsMargins(0, 0, 0, 0)
+        dir_btn_row.setSpacing(6)
+        self.add_skill_dir_btn = QPushButton("", tab)
+        self.add_skill_dir_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_skill_dir_btn.clicked.connect(self._on_add_skill_dir)
+        self.remove_skill_dir_btn = QPushButton("", tab)
+        self.remove_skill_dir_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove_skill_dir_btn.clicked.connect(self._on_remove_skill_dir)
+        dir_btn_row.addWidget(self.add_skill_dir_btn)
+        dir_btn_row.addWidget(self.remove_skill_dir_btn)
+        dir_btn_row.addStretch(1)
+        layout.addLayout(dir_btn_row)
+
+        self._detected_skills: list[SkillInfo] = []
+        self._always_on_set: set[str] = set()
+        self._custom_skill_dirs: list[str] = []
+        self._skill_toggle_buttons: list[tuple[str, QPushButton]] = []
+        self.tabs.addTab(tab, "Skills")
+
+    def _current_custom_skill_dirs(self) -> list[str]:
+        return list(self._custom_skill_dirs)
+
+    def _rescan_skills(self) -> None:
+        self._detected_skills = discover_skills(custom_dirs=self._custom_skill_dirs)
+        self._render_skills_rows()
+
+    def _render_skills_rows(self) -> None:
+        t = self._t
+        while self._skills_list_layout.count() > 1:
+            item = self._skills_list_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._skill_toggle_buttons.clear()
+
+        query = (self.skills_search_edit.text() or "").strip().lower()
+        filtered = [
+            sk
+            for sk in self._detected_skills
+            if not query
+            or query in sk.name.lower()
+            or query in sk.description.lower()
+            or query in sk.source.lower()
+        ]
+        u = card_colors(self._dark)["ui"]
+        sk_col = mention_colors(self._dark)["skill"]
+
+        if not filtered:
+            empty_lbl = QLabel(t("No matching skills found."), self._skills_container)
+            empty_lbl.setStyleSheet(f"color: {u['muted']}; font-size: 12px; padding: 8px;")
+            self._skills_list_layout.insertWidget(0, empty_lbl)
+            return
+
+        for sk in filtered:
+            row = QFrame(self._skills_container)
+            row.setObjectName("AigisSkillRow")
+            row.setStyleSheet(
+                f"QFrame#AigisSkillRow {{ background-color: {u['surface']}; border: 1px solid {u['border']}; border-radius: 6px; }}"
+            )
+            rlay = QHBoxLayout(row)
+            rlay.setContentsMargins(10, 7, 10, 7)
+            rlay.setSpacing(8)
+
+            icon_lbl = QLabel(row)
+            icon_lbl.setFixedSize(16, 16)
+            icon_lbl.setPixmap(svg_pixmap("mention_skill", sk_col["fg"], 15))
+            rlay.addWidget(icon_lbl)
+
+            text_col = QVBoxLayout()
+            text_col.setContentsMargins(0, 0, 0, 0)
+            text_col.setSpacing(2)
+
+            top_line = QHBoxLayout()
+            top_line.setContentsMargins(0, 0, 0, 0)
+            top_line.setSpacing(6)
+            name_lbl = QLabel(f"/{sk.name}", row)
+            name_lbl.setStyleSheet(f"font-weight: 700; font-size: 12px; color: {u['text']}; border: none;")
+            top_line.addWidget(name_lbl)
+
+            src_badge = QLabel(t(sk.source), row)
+            src_badge.setStyleSheet(
+                f"font-size: 10px; font-weight: 600; color: {sk_col['fg']}; "
+                f"background-color: {sk_col['bg']}; border: 1px solid {sk_col['border']}; "
+                "border-radius: 3px; padding: 1px 5px;"
+            )
+            top_line.addWidget(src_badge)
+            top_line.addStretch(1)
+            text_col.addLayout(top_line)
+
+            desc_txt = sk.description or sk.path
+            desc_lbl = QLabel(desc_txt, row)
+            desc_lbl.setToolTip(desc_txt)
+            desc_lbl.setMinimumWidth(0)
+            desc_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            desc_lbl.setStyleSheet(f"font-size: 11px; color: {u['muted']}; border: none;")
+            desc_lbl.setMaximumHeight(16)
+            desc_elided = desc_lbl.fontMetrics().elidedText(
+                desc_txt, Qt.TextElideMode.ElideRight, 340
+            )
+            desc_lbl.setText(desc_elided)
+            text_col.addWidget(desc_lbl)
+            rlay.addLayout(text_col, 1)
+
+            is_always = sk.name.lower() in self._always_on_set
+            tog = QPushButton(t("Always") if is_always else t("Manual"), row)
+            tog.setCheckable(True)
+            tog.setChecked(is_always)
+            tog.setCursor(Qt.CursorShape.PointingHandCursor)
+            tog.setMinimumWidth(68)
+            self._style_skill_toggle(tog, is_always, u)
+            tog.toggled.connect(
+                lambda checked, sname=sk.name, btn=tog: self._on_skill_always_toggled(sname, checked, btn)
+            )
+            rlay.addWidget(tog)
+            self._skill_toggle_buttons.append((sk.name, tog))
+            self._skills_list_layout.insertWidget(self._skills_list_layout.count() - 1, row)
+
+    @staticmethod
+    def _style_skill_toggle(btn: QPushButton, active: bool, u: dict) -> None:
+        if active:
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: {u['accent']}; color: {u['on_accent']}; "
+                f"border: 1px solid {u['accent']}; border-radius: 6px; padding: 3px 10px; font-size: 11px; font-weight: 600; }}"
+            )
+        else:
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: {u['panel']}; color: {u['text']}; "
+                f"border: 1px solid {u['border_ui']}; border-radius: 6px; padding: 3px 10px; font-size: 11px; font-weight: 600; }}"
+            )
+
+    def _on_skill_always_toggled(self, skill_name: str, checked: bool, btn: QPushButton) -> None:
+        key = skill_name.strip().lower()
+        if checked:
+            self._always_on_set.add(key)
+        else:
+            self._always_on_set.discard(key)
+        btn.setText(self._t("Always") if checked else self._t("Manual"))
+        self._style_skill_toggle(btn, checked, card_colors(self._dark)["ui"])
+
+    def _refresh_custom_dirs_list(self) -> None:
+        self.custom_dirs_list.clear()
+        for raw_dir in self._custom_skill_dirs:
+            item = QListWidgetItem(sanitize_path(raw_dir), self.custom_dirs_list)
+            item.setData(Qt.ItemDataRole.UserRole, raw_dir)
+            item.setToolTip(sanitize_path(raw_dir))
+
+    def _on_add_skill_dir(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, self._t("Select Skill Folder"))
+        if not chosen:
+            return
+        norm = os.path.abspath(chosen)
+        if norm not in self._custom_skill_dirs:
+            self._custom_skill_dirs.append(norm)
+            self._refresh_custom_dirs_list()
+            self._rescan_skills()
+
+    def _on_remove_skill_dir(self) -> None:
+        row = self.custom_dirs_list.currentRow()
+        if row < 0:
+            return
+        item = self.custom_dirs_list.item(row)
+        raw_dir = str(item.data(Qt.ItemDataRole.UserRole) or "") if item else ""
+        if raw_dir in self._custom_skill_dirs:
+            self._custom_skill_dirs.remove(raw_dir)
+        elif 0 <= row < len(self._custom_skill_dirs):
+            self._custom_skill_dirs.pop(row)
+        self._refresh_custom_dirs_list()
+        self._rescan_skills()
+
     def _build_users_tab(self) -> None:
         tab = QWidget(self)
         layout = QVBoxLayout(tab)
@@ -574,6 +916,362 @@ class SettingsDialog(QDialog):
         outer.addWidget(scroll, 1)
         self.tabs.addTab(tab, "Help")
 
+    def _build_about_tab(self) -> None:
+        tab = QWidget(self)
+        outer = QVBoxLayout(tab)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(tab)
+        scroll.setObjectName("AigisAboutScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+
+        container = QWidget(scroll)
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(7)
+
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        self.about_logo = QLabel(container)
+        self.about_logo.setFixedSize(56, 56)
+        self.about_logo.setPixmap(brand_pixmap(56))
+        self.about_logo.setStyleSheet("background: transparent; border: none;")
+        head.addWidget(self.about_logo, 0, Qt.AlignmentFlag.AlignTop)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(3)
+        self.about_name_lbl = QLabel("AIGIS", container)
+        self.about_name_lbl.setObjectName("AigisAboutName")
+        title_col.addWidget(self.about_name_lbl)
+
+        self.about_version_lbl = QLabel("", container)
+        self.about_version_lbl.setObjectName("AigisAboutVersion")
+        self.about_version_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        title_col.addWidget(self.about_version_lbl)
+
+        self.about_runtime_lbl = QLabel("", container)
+        self.about_runtime_lbl.setObjectName("AigisAboutMuted")
+        self.about_runtime_lbl.setWordWrap(True)
+        title_col.addWidget(self.about_runtime_lbl)
+        head.addLayout(title_col, 1)
+        layout.addLayout(head)
+
+        self.about_desc_lbl = QLabel("", container)
+        self.about_desc_lbl.setWordWrap(True)
+        layout.addWidget(self.about_desc_lbl)
+
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(0, 0, 0, 0)
+        meta_row.setSpacing(12)
+        self.about_license_lbl = QLabel("", container)
+        self.about_license_lbl.setObjectName("AigisAboutMuted")
+        meta_row.addWidget(self.about_license_lbl)
+
+        self.about_github_btn = QPushButton("", container)
+        self.about_github_btn.setObjectName("AigisAboutLink")
+        self.about_github_btn.setAutoDefault(False)
+        self.about_github_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.about_github_btn.setToolTip(GITHUB_URL)
+        self.about_github_btn.setSizePolicy(
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        )
+        self.about_github_btn.clicked.connect(self._open_github)
+        meta_row.addWidget(self.about_github_btn)
+        meta_row.addStretch(1)
+        layout.addLayout(meta_row)
+
+        self.about_info_title_lbl = QLabel("", container)
+        self.about_info_title_lbl.setObjectName("AigisAboutSectionTitle")
+        layout.addWidget(self.about_info_title_lbl)
+
+        self.about_info_box = QPlainTextEdit(container)
+        self.about_info_box.setObjectName("AigisAboutInfoBox")
+        self.about_info_box.setReadOnly(True)
+        self.about_info_box.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.about_info_box.setMinimumHeight(140)
+        self.about_info_box.setMaximumHeight(152)
+        layout.addWidget(self.about_info_box)
+
+        btn_row = QHBoxLayout()
+        self.about_copy_btn = QPushButton("", container)
+        self.about_copy_btn.setObjectName("AigisAboutCopyBtn")
+        self.about_copy_btn.setAutoDefault(False)
+        self.about_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.about_copy_btn.clicked.connect(self._on_copy_system_info)
+        btn_row.addWidget(self.about_copy_btn)
+        btn_row.addStretch(1)
+        layout.addLayout(btn_row)
+        layout.addStretch(1)
+
+        scroll.setWidget(container)
+        self.tabs.addTab(tab, "About")
+
+    def _build_sidebar(self) -> None:
+        lay = QVBoxLayout(self.sidebar)
+        lay.setContentsMargins(8, 10, 8, 10)
+        lay.setSpacing(4)
+        self._sidebar_layout = lay
+
+        self.sidebar_toggle = _RailButton(self.sidebar)
+        self.sidebar_toggle.setObjectName("AigisRailToggle")
+        self.sidebar_toggle.clicked.connect(lambda _=False: self.toggle_sidebar())
+        lay.addWidget(self.sidebar_toggle)
+
+        self.rail_buttons: list[_RailButton] = []
+        for index in range(self.tabs.count()):
+            btn = _RailButton(self.sidebar)
+            btn.setObjectName("AigisRailItem")
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _=False, i=index: self.tabs.setCurrentIndex(i))
+            lay.addWidget(btn)
+            self.rail_buttons.append(btn)
+        lay.addStretch(1)
+
+        self.tabs.currentChanged.connect(self._sync_rail_selection)
+        self._toggle_shortcut = QShortcut(QKeySequence("Ctrl+B"), self)
+        self._toggle_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._toggle_shortcut.activated.connect(self.toggle_sidebar)
+
+        prev = self.sidebar_toggle
+        for btn in self.rail_buttons:
+            QWidget.setTabOrder(prev, btn)
+            prev = btn
+
+    @property
+    def sidebar_collapsed(self) -> bool:
+        """True when the left navigation rail is collapsed to 48 px icons only."""
+        return self._sidebar_collapsed
+
+    def toggle_sidebar(self) -> None:
+        """Toggle between 148 px icon+label rail and 48 px icon+tooltip rail."""
+        self.set_sidebar_collapsed(not self._sidebar_collapsed)
+
+    def set_sidebar_collapsed(self, collapsed: bool, persist: bool = True) -> None:
+        """Set left sidebar collapsed state and optionally store it in QgsSettings."""
+        self._sidebar_collapsed = bool(collapsed)
+        if persist:
+            QgsSettings().setValue(SIDEBAR_SETTING_KEY, self._sidebar_collapsed)
+        self.sidebar.setFixedWidth(
+            SIDEBAR_WIDTH_COLLAPSED
+            if self._sidebar_collapsed
+            else SIDEBAR_WIDTH_EXPANDED
+        )
+        if hasattr(self, "_sidebar_layout"):
+            if self._sidebar_collapsed:
+                self._sidebar_layout.setContentsMargins(6, 10, 6, 10)
+            else:
+                self._sidebar_layout.setContentsMargins(8, 10, 8, 10)
+        self._refresh_rail_labels()
+
+    def _refresh_rail_labels(self) -> None:
+        if not hasattr(self, "rail_buttons"):
+            return
+        collapsed = self._sidebar_collapsed
+        toggle_word = self._t("Expand") if collapsed else self._t("Collapse")
+        self.sidebar_toggle.setText("" if collapsed else toggle_word)
+        self.sidebar_toggle.setToolTip(f"{toggle_word} (Ctrl+B)")
+        self.sidebar_toggle.setAccessibleName(toggle_word)
+        self.sidebar_toggle.setProperty("collapsed", collapsed)
+        for index, btn in enumerate(self.rail_buttons):
+            label = self.tabs.tabText(index)
+            btn.setText("" if collapsed else label)
+            btn.setToolTip(label if collapsed else "")
+            btn.setAccessibleName(label)
+            btn.setProperty("collapsed", collapsed)
+        self._refresh_rail_icons()
+        for btn in [self.sidebar_toggle, *self.rail_buttons]:
+            st = btn.style()
+            if st is not None:
+                st.unpolish(btn)
+                st.polish(btn)
+
+    def _refresh_rail_icons(self) -> None:
+        if not hasattr(self, "rail_buttons"):
+            return
+        pal = _rail_palette(self._dark)
+        self.sidebar_toggle.setIcon(svg_icon("sidebar_toggle", pal["muted"], 16))
+        self.sidebar_toggle.setIconSize(QSize(16, 16))
+        for index, btn in enumerate(self.rail_buttons):
+            color = pal["active_fg"] if btn.isChecked() else pal["muted"]
+            btn.setIcon(svg_icon(_NAV_ICONS[index], color, 16))
+            btn.setIconSize(QSize(16, 16))
+
+    def _sync_rail_selection(self, *_args) -> None:
+        if not hasattr(self, "rail_buttons"):
+            return
+        current = self.tabs.currentIndex()
+        for index, btn in enumerate(self.rail_buttons):
+            btn.blockSignals(True)
+            btn.setChecked(index == current)
+            btn.blockSignals(False)
+        self._refresh_rail_icons()
+
+    def _settings_extra_qss(self, dark: bool) -> str:
+        c = _rail_palette(dark)
+        r = "QDialog#AigisSettingsDialog"
+        return f"""
+        {r} QFrame#AigisSettingsRail {{
+            background-color: {c['surface']};
+            border: none;
+            border-right: 1px solid {c['border']};
+            border-radius: 0px;
+        }}
+        {r} QTabWidget::pane {{
+            background-color: {c['panel']};
+            border: none;
+            border-radius: 0px;
+            padding: 12px 16px;
+        }}
+        {r} QFrame#AigisSettingsFooter {{
+            background-color: {c['surface']};
+            border: none;
+            border-top: 1px solid {c['border']};
+            border-radius: 0px;
+        }}
+        {r} QPushButton#AigisRailItem, {r} QPushButton#AigisRailToggle {{
+            background-color: transparent;
+            color: {c['muted']};
+            border: 1px solid transparent;
+            border-radius: 7px;
+            padding: 5px 8px;
+            min-height: 24px;
+            text-align: left;
+            font-size: 11.5px;
+            font-weight: 600;
+        }}
+        {r} QPushButton#AigisRailItem[collapsed="true"],
+        {r} QPushButton#AigisRailToggle[collapsed="true"] {{
+            padding: 5px 0px;
+            text-align: center;
+        }}
+        {r} QPushButton#AigisRailToggle {{
+            background-color: {c['panel']};
+            color: {c['text']};
+            border: 1px solid {c['border']};
+            font-weight: 600;
+            margin-bottom: 4px;
+        }}
+        {r} QPushButton#AigisRailItem:hover, {r} QPushButton#AigisRailToggle:hover {{
+            background-color: {c['hover']};
+            color: {c['text']};
+        }}
+        {r} QPushButton#AigisRailItem:checked {{
+            background-color: {c['active_bg']};
+            border: 1px solid {c['active_border']};
+            color: {c['active_fg']};
+        }}
+        {r} QPushButton#AigisRailItem:focus, {r} QPushButton#AigisRailToggle:focus {{
+            border: 2px solid {c['focus']};
+        }}
+        {r} QLabel#AigisAboutName {{
+            color: {c['text']};
+            font-size: 18px;
+            font-weight: 800;
+        }}
+        {r} QLabel#AigisAboutVersion {{
+            color: {c['active_fg']};
+            font-size: 12px;
+            font-weight: 700;
+        }}
+        {r} QLabel#AigisAboutMuted {{
+            color: {c['muted']};
+            font-size: 11px;
+        }}
+        {r} QLabel#AigisAboutSectionTitle {{
+            color: {c['text']};
+            font-size: 11.5px;
+            font-weight: 700;
+        }}
+        {r} QPushButton#AigisAboutLink {{
+            background: transparent;
+            color: {c['link']};
+            border: 2px solid transparent;
+            border-radius: 4px;
+            padding: 2px 4px;
+            text-align: left;
+            text-decoration: underline;
+            font-size: 11.5px;
+            font-weight: 600;
+        }}
+        {r} QPushButton#AigisAboutLink:focus {{
+            border: 2px solid {c['focus']};
+        }}
+        {r} QPushButton#AigisAboutCopyBtn {{
+            background-color: {c['primary']};
+            color: {c['primary_text']};
+            border: 2px solid {c['primary']};
+            border-radius: 7px;
+            padding: 5px 14px;
+            min-height: 22px;
+            font-size: 11.5px;
+            font-weight: 600;
+        }}
+        {r} QPushButton#AigisAboutCopyBtn:focus {{
+            border: 2px solid {c['focus']};
+        }}
+        {r} QPlainTextEdit#AigisAboutInfoBox {{
+            background-color: {c['surface']};
+            color: {c['text']};
+            border: 1px solid {c['border_ui']};
+            border-radius: 6px;
+            font-size: 11px;
+        }}
+        {r} QPlainTextEdit#AigisAboutInfoBox:focus {{
+            border: 2px solid {c['focus']};
+        }}
+        """
+
+    def about_system_info(self) -> str:
+        """Return sanitized runtime and configuration lines for the About tab."""
+        return build_system_info_text()
+
+    def _open_github(self) -> None:
+        QDesktopServices.openUrl(QUrl(GITHUB_URL))
+
+    def _on_copy_system_info(self) -> None:
+        text = self.about_info_box.toPlainText() or self.about_system_info()
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text)
+        self.about_copy_btn.setText(self._t("Copied"))
+        if self._copy_reset_timer is None:
+            self._copy_reset_timer = QTimer(self)
+            self._copy_reset_timer.setSingleShot(True)
+            self._copy_reset_timer.timeout.connect(self._reset_copy_button)
+        self._copy_reset_timer.start(1800)
+
+    def _reset_copy_button(self) -> None:
+        self.about_copy_btn.setText(self._t("Copy System Info"))
+
+    def _retranslate_about(self) -> None:
+        t = self._t
+        version = read_plugin_version()
+        try:
+            qgis_ver = str(Qgis.QGIS_VERSION)
+        except Exception:
+            qgis_ver = "unknown"
+        py_ver = sys.version.split()[0]
+        self.about_version_lbl.setText(t("Version {0}").format(version))
+        self.about_runtime_lbl.setText(
+            f"QGIS {qgis_ver}  |  Qt {qVersion()} ({detect_qt_binding()})  |  Python {py_ver}"
+        )
+        self.about_desc_lbl.setText(
+            t(
+                "AIGIS is a geospatial AI assistant dock inside QGIS. It inspects active layers, "
+                "runs Processing tools, styles maps, builds Print Layouts, and records reversible actions in TaskJournal."
+            )
+        )
+        self.about_license_lbl.setText(t("License: GPL-3.0"))
+        self.about_github_btn.setText(t("Open on GitHub"))
+        self.about_info_title_lbl.setText(t("System information (sanitized)"))
+        self.about_info_box.setPlainText(self.about_system_info())
+        if self._copy_reset_timer is None or not self._copy_reset_timer.isActive():
+            self.about_copy_btn.setText(t("Copy System Info"))
+
     def _on_help_topic_toggled(self, index: int, checked: bool) -> None:
         if not (0 <= index < len(self.help_topics)):
             return
@@ -607,7 +1305,7 @@ class SettingsDialog(QDialog):
             "ui_language": (
                 t("UI Language"),
                 t("Sets the language used in the AIGIS sidebar, Settings tabs, ? hints, and Help guide."),
-                t("None — works immediately across 13 built-in languages."),
+                t("None. Works immediately across 13 built-in languages."),
                 t("Choose Auto (Follow QGIS) or pick Indonesia / English directly."),
             ),
             "ui_theme": (
@@ -624,9 +1322,15 @@ class SettingsDialog(QDialog):
             ),
             "notify_on_complete": (
                 t("Completion Notifications"),
-                t("Shows a lightweight pop-up toast when the AI finishes a response, encounters an error, or waits for permission."),
-                t("Enabled by default; non-blocking so it will not steal focus from QGIS."),
+                t("Sends a native OS notification when the AI finishes a response, encounters an error, or waits for permission."),
+                t("Enabled by default; non-blocking so it will not steal focus from QGIS. Uses a 4-second header badge when OS notifications are unavailable."),
                 t("Uncheck if you prefer silent updates inside the AIGIS panel only."),
+            ),
+            "welcome_animation": (
+                t("Welcome Background Animation"),
+                t("Controls the subtle topographic contour motion on the Welcome screen."),
+                t("Runs only on the Welcome screen at low frame rate and pauses automatically while chatting or minimized."),
+                t("Pick Subtle for full contours, Reduced for slower motion, or Off for a static Welcome screen."),
             ),
             "cli_preset": (
                 t("CLI Preset"),
@@ -743,17 +1447,21 @@ class SettingsDialog(QDialog):
         """Apply translations to all tabs, labels, tooltips, and the Help guide."""
         t = self._t
         self.setWindowTitle(t("AIGIS Settings"))
-        self.tabs.setTabText(0, t("General"))
-        self.tabs.setTabText(1, t("CLI"))
-        self.tabs.setTabText(2, t("API-Key"))
-        self.tabs.setTabText(3, t("Users"))
-        self.tabs.setTabText(4, t("Help"))
+        self.tabs.setTabText(TAB_GENERAL, t("General"))
+        self.tabs.setTabText(TAB_CLI, t("CLI"))
+        self.tabs.setTabText(TAB_API_KEY, t("API-Key"))
+        self.tabs.setTabText(TAB_SKILLS, t("Skills"))
+        self.tabs.setTabText(TAB_USERS, t("Users"))
+        self.tabs.setTabText(TAB_HELP, t("Help"))
+        self.tabs.setTabText(TAB_ABOUT, t("About"))
+        self._refresh_rail_labels()
+        self._retranslate_about()
 
         self.general_intro_lbl.setText(
             t("Choose how AIGIS connects to an AI model, plus your preferred language and theme.")
         )
         self.radio_acp.setText(
-            t("Local Agent CLI (Antigravity, Claude Code, Codex, Copilot — no API key needed)")
+            t("Local Agent CLI (Antigravity, Claude Code, Codex, Copilot; no API key needed)")
         )
         self.radio_byok.setText(
             t("Direct API Key / Local AI (Gemini, OpenAI, Claude, or offline Ollama)")
@@ -767,8 +1475,12 @@ class SettingsDialog(QDialog):
         self.style_lbl.setText(t("Response Style:"))
         self.style_combo.setItemText(0, t("Normal"))
         self.style_combo.setItemText(1, t("Concise (Caveman)"))
+        self.anim_lbl.setText(t("Welcome Background Animation:"))
+        self.anim_combo.setItemText(0, t("Subtle"))
+        self.anim_combo.setItemText(1, t("Reduced"))
+        self.anim_combo.setItemText(2, t("Off"))
         self.notify_complete_check.setText(
-            t("Show pop-up notification when AI finishes or needs approval")
+            t("Show OS notification when AI finishes or needs approval")
         )
 
         self.cli_intro_lbl.setText(
@@ -801,6 +1513,16 @@ class SettingsDialog(QDialog):
         self.save_key_btn.setText(t("Save Key"))
         self.temp_lbl.setText(t("Temperature:"))
         self.max_steps_lbl.setText(t("Max Steps:"))
+
+        self.skills_intro_lbl.setText(
+            t("Detected SKILL.md agent skills from built-in GIS workflows, user home directories, active project, and custom folders.")
+        )
+        self.skills_search_edit.setPlaceholderText(t("Search detected skills..."))
+        self.custom_dirs_lbl.setText(t("Custom Skill Folders"))
+        self.add_skill_dir_btn.setText(t("Add skill folder"))
+        self.remove_skill_dir_btn.setText(t("Remove"))
+        if hasattr(self, "_detected_skills"):
+            self._render_skills_rows()
 
         self.users_intro_lbl.setText(
             t("Keep personal preferences and learned workflow notes in separate memory.md profiles outside chat history.")
@@ -842,9 +1564,10 @@ class SettingsDialog(QDialog):
         """Apply consistent Light/Dark styling across tabs, inputs, and ? buttons."""
         theme_override = str(self.theme_combo.currentData() or "auto")
         dark = is_dark(self, theme_override=theme_override)
+        self._dark = dark
         pal = dialog_palette(dark)
         self.setPalette(pal)
-        qss = dialog_stylesheet(dark, "AigisSettingsDialog")
+        qss = dialog_stylesheet(dark, "AigisSettingsDialog") + self._settings_extra_qss(dark)
         # Reset stylesheet first when unchanged so Qt forces full child repolish on reopen.
         if self.styleSheet() == qss:
             self.setStyleSheet("")
@@ -860,6 +1583,12 @@ class SettingsDialog(QDialog):
                 st.unpolish(child)
                 st.polish(child)
         self.update()
+        self._refresh_rail_icons()
+        if hasattr(self, "anim_icon_lbl"):
+            u = card_colors(dark)["ui"]
+            self.anim_icon_lbl.setPixmap(svg_pixmap("bg_motion", u["muted"], 15))
+        if hasattr(self, "_detected_skills"):
+            self._render_skills_rows()
         if hasattr(self, "cli_status_value"):
             self._refresh_cli_status()
         if hasattr(self, "help_topics"):
@@ -892,7 +1621,16 @@ class SettingsDialog(QDialog):
         if idx_style >= 0:
             self.style_combo.setCurrentIndex(idx_style)
 
+        idx_anim = self.anim_combo.findData(c.welcome_animation)
+        if idx_anim >= 0:
+            self.anim_combo.setCurrentIndex(idx_anim)
+
         self.notify_complete_check.setChecked(notifications_enabled())
+
+        self._always_on_set = {s.strip().lower() for s in (c.always_on_skills or ()) if s.strip()}
+        self._custom_skill_dirs = list(c.custom_skill_dirs or ())
+        self._refresh_custom_dirs_list()
+        self._rescan_skills()
 
         norm_preset = normalize_acp_preset(c.acp_preset)
         self.acp_preset_combo.blockSignals(True)
@@ -962,11 +1700,12 @@ class SettingsDialog(QDialog):
     def _update_memory_path_hint(self) -> None:
         slug = str(self.user_combo.currentData() or "").strip()
         if slug:
-            p = self._memory_store.memory_path(slug) or ""
+            p = sanitize_path(self._memory_store.memory_path(slug) or "")
             self.memory_path_lbl.setText(self._t("File: {0}").format(p))
         else:
+            base = sanitize_path(self._memory_store.base_dir)
             self.memory_path_lbl.setText(
-                self._t("Storage folder: {0}").format(self._memory_store.base_dir)
+                self._t("Storage folder: {0}").format(base)
             )
 
     def _on_user_selected(self, _index: int) -> None:
@@ -1052,7 +1791,7 @@ class SettingsDialog(QDialog):
         dark = is_dark(self, theme_override=theme_override)
         u = card_colors(dark)["ui"]
         if status.get("found"):
-            found_path = status.get("path") or status.get("command") or ""
+            found_path = sanitize_path(status.get("path") or status.get("command") or "")
             self.cli_status_value.setText(
                 self._t("● Found: {0}").format(found_path)
             )
@@ -1207,6 +1946,9 @@ class SettingsDialog(QDialog):
             ui_language=str(self.lang_combo.currentData() or "en"),
             ui_theme=str(self.theme_combo.currentData() or "auto"),
             response_style=str(self.style_combo.currentData() or "normal"),
+            welcome_animation=str(self.anim_combo.currentData() or "subtle"),
+            custom_skill_dirs=self._current_custom_skill_dirs(),
+            always_on_skills=sorted(self._always_on_set),
         )
         save_config(cfg)
         set_notifications_enabled(self.notify_complete_check.isChecked())

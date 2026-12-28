@@ -792,7 +792,7 @@ def register_core_mutate_tools(
                 "required": ["layer"],
             },
             handler=remove_layer,
-            risk=ToolRisk.DESTRUCTIVE,
+            risk=ToolRisk.REVERSIBLE,
             toolset="core",
         )
     )

@@ -20,6 +20,7 @@ from ..storage.settings import (
     normalize_acp_preset,
     save_effort_level,
 )
+from ..scripting.ast_guard import is_turbo_safe_pyqgis_script
 from ..tools.registry import ToolRegistry
 from ..utils.log import log
 
@@ -1541,14 +1542,59 @@ class AcpClient(QObject):
                 or params.get("title")
                 or "Permission requested"
             )
+            perm_mode = load_config().permission_mode
             if _matches_aigis_tool(params, self._registry):
                 opt_id = select_permission_option(options, allow=True)
                 self.respond_permission(rpc_id, opt_id)
                 return
-            if load_config().permission_mode == "turbo":
-                opt_id = select_permission_option(options, allow=True)
-                self.respond_permission(rpc_id, opt_id)
-                return
+            low_title = title.lower()
+            raw_in = tool_call.get("rawInput") or tool_call.get("raw_input")
+            if perm_mode == "auto":
+                is_reversible = (
+                    "[reversible]" in low_title
+                    or "remove_layer" in low_title
+                ) and not any(
+                    kw in low_title
+                    for kw in (
+                        "[destructive]",
+                        "[irreversible]",
+                        "[code]",
+                        "delete_field",
+                        "execute_sql_write",
+                        "run_pyqgis_script",
+                    )
+                )
+                if is_reversible:
+                    opt_id = select_permission_option(options, allow=True)
+                    self.respond_permission(rpc_id, opt_id)
+                    return
+            if perm_mode == "turbo":
+                turbo_safe_script = (
+                    "run_pyqgis_script" in low_title
+                    and isinstance(raw_in, dict)
+                    and isinstance(raw_in.get("code"), str)
+                    and is_turbo_safe_pyqgis_script(raw_in["code"])
+                )
+                is_permanent_destructive = not turbo_safe_script and any(
+                    kw in low_title
+                    for kw in (
+                        "[destructive]",
+                        "[irreversible]",
+                        "[code]",
+                        "delete_field",
+                        "execute_sql_write",
+                        "run_pyqgis_script",
+                        "delete",
+                        "drop",
+                        "truncate",
+                        "overwrite",
+                        "erase",
+                    )
+                )
+                if not is_permanent_destructive:
+                    opt_id = select_permission_option(options, allow=True)
+                    self.respond_permission(rpc_id, opt_id)
+                    return
             self.permissionRequested.emit(rpc_id, title, options)
 
     @staticmethod

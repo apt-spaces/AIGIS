@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>sidebar_toggle</title>
+  <g id="Layer_1">
+  <rect x="3.5" y="4.5" width="17" height="15" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <line x1="9.2" y1="4.5" x2="9.2" y2="19.5" stroke="#12192c" stroke-width="1.75"/>
+  <polyline points="15.2,9.2 12.6,12 15.2,14.8" fill="none" stroke="#12192c" stroke-width="1.65" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
+</svg>

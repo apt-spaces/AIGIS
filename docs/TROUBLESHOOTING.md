@@ -9,25 +9,25 @@
 ---
 
 ## 2. Error CLI Lokal (`ACP exited with code 1` / `node` Tidak Ditemukan)
-- **Antigravity / GitHub Copilot / Claude Code / Codex:** Sejak v1.4.0, AIGIS otomatis menambah folder standar Node.js, npm, Antigravity, dan GitHub Copilot ke `PATH` proses serta menampilkan kutipan `stderr` langsung di kartu error panel chat.
+- **Antigravity / GitHub Copilot / Claude Code / Codex:** AIGIS otomatis menambah folder standar Node.js, npm, Antigravity, dan GitHub Copilot (ekstensi `.exe`, `.cmd`, `.bat` di Windows) ke `PATH` proses serta menampilkan kutipan `stderr` dan tombol **Open Settings → CLI** di kartu error panel chat.
 - Jika muncul pesan bahwa `node` atau `npx` tidak ditemukan, pasang Node.js LTS, tutup lalu buka ulang QGIS, dan uji `node -v` di terminal.
-- Jika muncul error autentikasi/login, jalankan perintah login CLI terkait di terminal (`agy login`, `claude`, `codex`, atau `copilot`) sebelum menekan tombol **Reconnect (`↻`)**.
-- Jika memakai lokasi executable khusus, buka **⚙ Settings → tab CLI**, lalu isi kolom **Command**.
+- Jika muncul error autentikasi/login, jalankan perintah login CLI terkait di terminal (`agy login`, `claude`, `codex`, atau `copilot`) sebelum menekan tombol **Reconnect**.
+- Jika memakai lokasi executable khusus, buka **Settings → tab CLI**, lalu gunakan tombol **Browse…** atau isi kolom **Command**.
 
 ---
 
 ## 3. Pertanyaan Umum: Mode Online, Offline, dan Kuota
 
 ### Apakah kalau tidak pakai API key berarti bisa offline? Haruskah membuat LLM sendiri?
-Tidak. **Antigravity CLI (`agy`)** dan **API Key cloud** (Gemini, OpenAI, Anthropic) **sama-sama butuh internet**, karena model AI berjalan di server mereka.
+Tidak. **Antigravity CLI (`agy`)** dan **API Key cloud** (Gemini, OpenAI, Anthropic) sama-sama butuh internet, karena model AI berjalan di server mereka.
 
-Jika ingin benar-benar **offline**, Anda **tidak perlu membuat LLM sendiri**. Cukup:
+Jika ingin benar-benar **offline**, Anda tidak perlu membuat LLM sendiri. Cukup:
 1. Install aplikasi lokal gratis seperti **Ollama** atau **LM Studio**.
 2. Unduh model *open-weight* yang sudah tersedia (misalnya `qwen2.5` atau `llama3.1`).
-3. Sambungkan AIGIS lewat **⚙ Settings → General** (pilih **Direct API Key / Local AI**) → tab **API-Key** → Provider `openai_compatible` → Base URL `http://localhost:11434/v1`, lalu klik **Refresh models**.
+3. Sambungkan AIGIS lewat **Settings → General** (pilih **Direct API Key / Local AI**) → tab **API-Key** → Provider `openai_compatible` → Base URL `http://localhost:11434/v1`, lalu klik **Refresh models**.
 
-### Kenapa sisa kuota Google AI Pro tidak tampil di panel?
-Untuk mode **Antigravity CLI (`agy`)**, server Google AI Pro tidak mengirimkan angka sisa kuota ke plugin. Karena itu AIGIS menampilkan jumlah giliran/tool di tooltip status, dan menampilkan jumlah token terpakai (`tok`) khusus untuk mode **BYOK**.
+### Kenapa bagian `Usage` tidak muncul di popup cincin Context Window?
+Untuk provider BYOK atau CLI yang tidak menyediakan endpoint kuota (seperti kuota mingguan dan 5 jam), AIGIS menyembunyikan bagian `Usage` secara otomatis. Popup tetap menampilkan persentase token, bar tersegmen (`Instructions and tools`, `Conversation`, `Free`), dan tombol **Compact**.
 
 ---
 
@@ -49,5 +49,6 @@ Jika perintah dijalankan dari folder lain (mis. `C:\path\to\other>`), Python aka
 ---
 
 ## 5. Menginstal Ulang dari File ZIP atau Melihat Log Error
-- **Instal ulang ZIP:** Di QGIS pilih *Plugins → Manage and Install Plugins → Install from ZIP*, lalu pilih [aigis-1.4.0.zip](../dist/aigis-1.4.0.zip).
+- **Instal ulang ZIP:** Di QGIS pilih *Plugins → Manage and Install Plugins → Install from ZIP*, lalu pilih [aigis-1.6.0.zip](../dist/aigis-1.6.0.zip).
 - **Melihat log detail:** Di QGIS buka panel *Log Messages* (ikon balon percakapan di pojok kanan bawah), lalu buka tab **`AIGIS`**.
+- **Melaporkan bug:** Klik ikon bug di header panel AIGIS untuk memilih **Open GitHub Issue** atau **Copy Debug Info**. Output diagnostik sudah disanitasi ke `<USER_HOME>/<QGIS_PROFILE>/aigis/` tanpa API key atau path pribadi.

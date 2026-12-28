@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>nav_about</title>
+  <g id="Layer_1">
+  <polygon points="8.2,3.5 15.8,3.5 20.5,8.2 20.5,15.8 15.8,20.5 8.2,20.5 3.5,15.8 3.5,8.2" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <rect x="11" y="7" width="2" height="2.2" fill="#12192c"/>
+  <line x1="12" y1="11.2" x2="12" y2="16.8" stroke="#12192c" stroke-width="1.9" stroke-linecap="square"/>
+  </g>
+</svg>

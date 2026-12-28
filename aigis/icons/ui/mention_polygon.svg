@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>mention_polygon</title>
+  <g id="Layer_1">
+  <polygon points="5,8.5 14,4.2 19.5,11.5 14.5,19.2 4.5,16.5" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <polygon points="8.5,10.5 13.5,8.2 16,12 13,16 8,14.6" fill="#12192c" fill-opacity="0.22" stroke="none"/>
+  <rect x="3.4" y="6.9" width="3.2" height="3.2" fill="#12192c"/>
+  <rect x="12.4" y="2.6" width="3.2" height="3.2" fill="#12192c"/>
+  <rect x="17.9" y="9.9" width="3.2" height="3.2" fill="#12192c"/>
+  <rect x="12.9" y="17.6" width="3.2" height="3.2" fill="#12192c"/>
+  <rect x="2.9" y="14.9" width="3.2" height="3.2" fill="#12192c"/>
+  </g>
+</svg>

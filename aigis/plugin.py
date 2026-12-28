@@ -29,7 +29,7 @@ from .ui.dock import AigisDock
 from .ui.history_dialog import HistoryDialog
 from .ui.icons import brand_icon
 from .ui.layout_dock import AigisLayoutDock, describe_layout_context
-from .ui.notification_toast import dismiss_active_toast
+from .ui.native_notify import _cleanup_tray
 from .ui.settings_dialog import SettingsDialog
 from .utils.log import log
 
@@ -147,6 +147,8 @@ class AigisPlugin:
             if self.dock is not None:
                 self.dock.retranslate_ui()
                 self.dock.apply_theme()
+                if hasattr(self.dock, "refresh_welcome_animation"):
+                    self.dock.refresh_welcome_animation()
             for entry in self._designer_hosts:
                 host = entry.get("host")
                 if host is not None:
@@ -486,7 +488,7 @@ class AigisPlugin:
 
     def unload(self):
         """Stop bridges and remove menu entry, toolbar icon, and dock widget."""
-        dismiss_active_toast()
+        _cleanup_tray()
         try:
             self.iface.layoutDesignerOpened.disconnect(self._on_designer_opened)
         except Exception:

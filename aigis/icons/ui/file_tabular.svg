@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>file_tabular</title>
+  <g id="Layer_1">
+  <rect x="3.5" y="4.5" width="17" height="15" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <rect x="3.5" y="4.5" width="17" height="4.2" fill="#12192c"/>
+  <line x1="9.5" y1="8.7" x2="9.5" y2="19.5" stroke="#12192c" stroke-width="1.45"/>
+  <line x1="3.5" y1="14" x2="20.5" y2="14" stroke="#12192c" stroke-width="1.45"/>
+  </g>
+</svg>

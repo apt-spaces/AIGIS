@@ -1,12 +1,14 @@
 """QgsSettings wrapper for non-secret AIGIS configuration."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import logging
 from typing import Optional
 from qgis.core import QgsSettings
 
 _LOGGER = logging.getLogger(__name__)
+
+VALID_WELCOME_ANIMATIONS = ("subtle", "reduced", "off")
 
 ACP_PRESETS = {
     "Antigravity": ("agy", ["acp"]),
@@ -76,6 +78,9 @@ class AigisConfig:
     ui_theme: str = "auto"  # "auto" | "light" | "dark"
     response_style: str = "normal"  # "normal" | "concise"
     compact_threshold_tokens: int = 60000
+    welcome_animation: str = "subtle"  # "subtle" | "reduced" | "off"
+    custom_skill_dirs: list[str] = field(default_factory=list)
+    always_on_skills: list[str] = field(default_factory=list)
 
 
 def load_config() -> AigisConfig:
@@ -92,6 +97,10 @@ def load_config() -> AigisConfig:
         perm_mode = raw_perm
     else:
         perm_mode = "default" if confirm_dest else "auto"
+
+    raw_anim = str(s.value("aigis/welcome_animation", "subtle", type=str) or "subtle").strip().lower()
+    if raw_anim not in VALID_WELCOME_ANIMATIONS:
+        raw_anim = "subtle"
 
     return AigisConfig(
         backend=str(s.value("aigis/backend", "acp", type=str) or "acp"),
@@ -113,6 +122,9 @@ def load_config() -> AigisConfig:
         compact_threshold_tokens=int(
             s.value("aigis/compact_threshold_tokens", 60000, type=int)
         ),
+        welcome_animation=raw_anim,
+        custom_skill_dirs=load_custom_skill_dirs(),
+        always_on_skills=load_always_on_skills(),
     )
 
 
@@ -130,6 +142,10 @@ def save_config(cfg: AigisConfig) -> None:
     elif perm_mode in ("auto", "turbo"):
         confirm_dest = False
 
+    anim_mode = (cfg.welcome_animation or "subtle").strip().lower()
+    if anim_mode not in VALID_WELCOME_ANIMATIONS:
+        anim_mode = "subtle"
+
     s.setValue("aigis/backend", cfg.backend)
     s.setValue("aigis/acp_preset", norm_preset)
     s.setValue("aigis/acp_command", cfg.acp_command)
@@ -145,6 +161,9 @@ def save_config(cfg: AigisConfig) -> None:
     s.setValue("aigis/ui_theme", cfg.ui_theme)
     s.setValue("aigis/response_style", cfg.response_style)
     s.setValue("aigis/compact_threshold_tokens", int(cfg.compact_threshold_tokens))
+    s.setValue("aigis/welcome_animation", anim_mode)
+    save_custom_skill_dirs(cfg.custom_skill_dirs)
+    save_always_on_skills(cfg.always_on_skills)
 
 
 def set_permission_mode(mode: str) -> str:
@@ -269,3 +288,55 @@ def save_effort_level(effort_id: str, cache_key: Optional[str] = None) -> None:
         )
     except Exception as exc:
         _LOGGER.debug("Failed saving effort level map: %s", exc)
+
+
+def _load_string_list(setting_key: str) -> list[str]:
+    raw = str(QgsSettings().value(setting_key, "", type=str) or "").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            out: list[str] = []
+            seen: set[str] = set()
+            for item in parsed:
+                val = str(item or "").strip()
+                if val and val not in seen:
+                    seen.add(val)
+                    out.append(val)
+            return out
+    except Exception as exc:
+        _LOGGER.debug("Failed loading list setting %s: %s", setting_key, exc)
+    return []
+
+
+def _save_string_list(setting_key: str, values: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in values or ():
+        val = str(item or "").strip()
+        if val and val not in seen:
+            seen.add(val)
+            cleaned.append(val)
+    QgsSettings().setValue(setting_key, json.dumps(cleaned, ensure_ascii=False))
+    return cleaned
+
+
+def load_custom_skill_dirs() -> list[str]:
+    """Load user-configured custom skill folder paths."""
+    return _load_string_list("aigis/custom_skill_dirs_json")
+
+
+def save_custom_skill_dirs(dirs: list[str]) -> list[str]:
+    """Persist user-configured custom skill folder paths."""
+    return _save_string_list("aigis/custom_skill_dirs_json", dirs)
+
+
+def load_always_on_skills() -> list[str]:
+    """Load skill names configured to stay always active on every prompt."""
+    return _load_string_list("aigis/always_on_skills_json")
+
+
+def save_always_on_skills(skills: list[str]) -> list[str]:
+    """Persist always-on skill names."""
+    return _save_string_list("aigis/always_on_skills_json", skills)

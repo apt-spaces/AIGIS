@@ -3,11 +3,11 @@
 import os
 from typing import Callable, Optional
 
-from qgis.PyQt.QtCore import Qt, pyqtSignal
-from qgis.PyQt.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from qgis.PyQt.QtCore import QSize, Qt, pyqtSignal
+from qgis.PyQt.QtWidgets import QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 from qgis.gui import QgsDockWidget
 
-from .theme import card_colors, is_dark
+from .theme import FONT_FAMILY, card_colors, is_dark
 
 _SUPPORTED_DROP_EXTS = frozenset(
     {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".shp", ".gpkg", ".geojson", ".json", ".tif", ".tiff", ".csv", ".kml"}
@@ -78,7 +78,7 @@ def describe_layout_context(designer) -> str:
     except Exception:
         pass
 
-    return f"Active Print Layout: '{layout_name}' — {atlas_text}"
+    return f"Active Print Layout: '{layout_name}' ({atlas_text})"
 
 
 class AigisLayoutDock(QgsDockWidget):
@@ -91,7 +91,8 @@ class AigisLayoutDock(QgsDockWidget):
         self.setObjectName("AigisLayoutDock")
         self.setWindowTitle(self.tr("AIGIS"))
         self.setAcceptDrops(True)
-        self.setMinimumWidth(280)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         self._drop_handler: Optional[Callable[[str], bool]] = None
 
@@ -136,14 +137,18 @@ class AigisLayoutDock(QgsDockWidget):
         )
         self._bring_btn.setText(self.tr("Bring AIGIS chat here"))
 
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, 120)
+
     def apply_theme(self) -> None:
         u = card_colors(is_dark(self))["ui"]
         self._placeholder.setStyleSheet(
-            f"QWidget#AigisLayoutPlaceholder {{ background-color: {u['surface']}; color: {u['text']}; }}"
+            f"QWidget#AigisLayoutPlaceholder {{ font-family: '{FONT_FAMILY}'; background-color: {u['surface']}; color: {u['text']}; }}"
             f"QLabel {{ color: {u['muted']}; font-size: 11.5px; border: none; background: transparent; }}"
-            f"QPushButton {{ background-color: {u['accent']}; color: #FFFFFF; border: none; "
+            f"QPushButton {{ background-color: {u['accent']}; color: {u['on_accent']}; border: none; "
             f"border-radius: 8px; padding: 6px 14px; font-size: 11.5px; font-weight: 600; }}"
             f"QPushButton:hover {{ background-color: {u['accent_hover']}; }}"
+            f"QPushButton:focus {{ border: 2px solid {u['focus']}; }}"
         )
 
     def dragEnterEvent(self, event) -> None:

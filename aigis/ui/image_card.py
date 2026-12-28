@@ -70,6 +70,7 @@ class ImagePreviewCard(QFrame):
         footer.addWidget(self.caption_label, 1)
 
         self.open_button = QPushButton(self.tr("Open"), self)
+        self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_button.clicked.connect(self._on_open_clicked)
         footer.addWidget(self.open_button)
 
@@ -99,7 +100,8 @@ class ImagePreviewCard(QFrame):
             f"font-size: 11px; color: {u['muted']}; border: none;"
         )
         self.open_button.setStyleSheet(
-            f"QPushButton {{ background-color: {u['surface']}; color: {u['text']}; "
-            f"border: 1px solid {u['border']}; border-radius: 8px; padding: 3px 10px; font-size: 11px; }}"
-            f"QPushButton:hover {{ border-color: {u['accent']}; color: {u['accent']}; }}"
+            f"QPushButton {{ background-color: {u['accent']}; color: {u['on_accent']}; "
+            f"border: 1px solid {u['accent']}; border-radius: 8px; padding: 3px 10px; font-size: 11px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {u['accent_hover']}; border-color: {u['accent_hover']}; }}"
+            f"QPushButton:focus {{ border: 2px solid {u['focus']}; }}"
         )

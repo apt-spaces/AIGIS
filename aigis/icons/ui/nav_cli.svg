@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>nav_cli</title>
+  <g id="Layer_1">
+  <rect x="3.5" y="4.5" width="17" height="15" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <polyline points="7,9.5 10.5,12 7,14.5" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="12" y1="15" x2="17" y2="15" stroke="#12192c" stroke-width="1.75" stroke-linecap="square"/>
+  </g>
+</svg>

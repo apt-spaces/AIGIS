@@ -1,13 +1,15 @@
-"""Render pixel-accurate screenshots of AIGIS v1.5.1 UI/UX into docs/screenshots/."""
+"""Render pixel-accurate screenshots of AIGIS v1.6.0 Final (Living Topography) UI/UX into docs/screenshots/."""
 
 import os
 import sys
 import tempfile
+
+os.environ["AIGIS_DISABLE_NATIVE_NOTIFY"] = "1"
 from unittest.mock import patch
 
-from qgis.PyQt.QtCore import QPoint
+from qgis.PyQt.QtCore import QPoint, Qt
 from qgis.PyQt.QtGui import QColor, QImage, QPainter
-from qgis.PyQt.QtWidgets import QAction, QMenu
+from qgis.PyQt.QtWidgets import QAction, QMenu, QVBoxLayout, QWidget
 from qgis.core import QgsApplication, QgsSettings
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,9 +23,15 @@ from aigis.ui.history_dialog import HistoryDialog
 from aigis.ui.image_card import ImagePreviewCard
 from aigis.ui.image_preview_dialog import ImagePreviewDialog
 from aigis.ui.message_card import MessageCard
-from aigis.ui.notification_toast import NotificationToast
 from aigis.ui.permission_card import PermissionCard
-from aigis.ui.settings_dialog import SettingsDialog
+from aigis.ui.settings_dialog import (
+    SIDEBAR_SETTING_KEY,
+    TAB_ABOUT,
+    TAB_HELP,
+    TAB_SKILLS,
+    TAB_USERS,
+    SettingsDialog,
+)
 from aigis.ui.step_card import StepCard, TurnStepsGroup
 from aigis.ui.theme import menu_stylesheet
 
@@ -77,6 +85,8 @@ def main() -> None:
     orig_auto_learn = settings.value("aigis/memory_auto_learn", True, type=bool)
     orig_backend = settings.value("aigis/backend", "acp", type=str)
     orig_preset = settings.value("aigis/acp_preset", "Antigravity", type=str)
+    orig_collapsed = settings.value(SIDEBAR_SETTING_KEY, False, type=bool)
+    settings.setValue(SIDEBAR_SETTING_KEY, False)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         preview_png = _ensure_preview_png(tmp_dir)
@@ -87,16 +97,16 @@ def main() -> None:
             settings.setValue("aigis/permission_mode", "default")
             dock = AigisDock()
             dock.setFloating(True)
-            dock.resize(420, 680)
+            dock.resize(360, 760)
             dock._on_models_updated(
                 [
+                    {"id": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)"},
                     {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
                     {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5"},
-                    {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
                 ],
-                "gemini-4-neon-high",
+                "gemini-4-neon-medium",
             )
-            dock._on_connected_info("Antigravity • Google AI Pro • gemini-4-neon-high")
+            dock._on_connected_info("Antigravity · Google AI Pro · gemini-neon-medium")
             dock._on_status_changed("ready")
             dock.apply_theme()
             _grab(dock, app, os.path.join(out_dir, "01_welcome_light.png"))
@@ -105,13 +115,19 @@ def main() -> None:
             dock.apply_theme()
             _grab(dock, app, os.path.join(out_dir, "02_welcome_dark.png"))
 
-            # 3 & 4: Active Chat Flow with Blockquote, TurnStepsGroup, Staged Chip, & Preview (Light & Dark)
+            # 3 & 4: Active Chat Flow with Sent Atomic / & @ Chips, TurnStepsGroup, & Preview (Light & Dark)
             dock._hide_welcome()
+            sent_mentions = [
+                {"id": "skill:gis-analysis", "name": "gis-analysis", "entity_type": "skill", "trigger": "/"},
+                {"id": "l_rst", "name": "Reprojected", "entity_type": "raster", "trigger": "@"},
+                {"id": "l_poly", "name": "Batas Desa", "entity_type": "polygon", "trigger": "@"},
+            ]
             dock._append_card(
                 MessageCard(
                     "user",
-                    "> Pastikan raster tersisa konsisten.\n\nTambahkan basemap esri_world_imagery lalu render preview peta",
+                    '/gis-analysis Clip @Reprojected with @"Batas Desa"',
                     dock.feed_container,
+                    mentions=sent_mentions,
                 )
             )
             grp = TurnStepsGroup(dock.feed_container)
@@ -148,7 +164,7 @@ def main() -> None:
 
             perm = PermissionCard(
                 101,
-                "remove_layer [destructive]",
+                "remove_layer [reversible]",
                 [
                     {"optionId": "allow", "kind": "allow_once"},
                     {"optionId": "reject", "kind": "reject_once"},
@@ -177,7 +193,7 @@ def main() -> None:
             # 5, 7, 8, 9, 10: Settings Dialog (4 Tabs, ? Hint Popover, Live Bahasa Indonesia)
             settings.setValue("aigis/ui_theme", "light")
             sdlg = SettingsDialog()
-            sdlg.resize(580, 480)
+            sdlg.resize(680, 540)
             sdlg.tabs.setCurrentIndex(0)  # General tab
             _grab(sdlg, app, os.path.join(out_dir, "08_settings_general_cli.png"))
 
@@ -218,7 +234,7 @@ def main() -> None:
 
             sdlg.tabs.setCurrentIndex(2)  # Show API-Key tab with top-aligned stretch & ? buttons
             _grab(sdlg, app, os.path.join(out_dir, "05_settings_dialog.png"))
-            sdlg.tabs.setCurrentIndex(4)  # Help tab (English)
+            sdlg.tabs.setCurrentIndex(TAB_HELP)  # Help tab (English)
             _grab(sdlg, app, os.path.join(out_dir, "07_settings_help.png"))
 
             # Live i18n switch to Indonesian on Help tab
@@ -252,11 +268,11 @@ def main() -> None:
             )
             sdlg._memory_store = mem_store
             sdlg._reload_users_ui(select_slug=u_demo["slug"])
-            sdlg.tabs.setCurrentIndex(3)
+            sdlg.tabs.setCurrentIndex(TAB_USERS)
             _grab(sdlg, app, os.path.join(out_dir, "15_settings_dark_users.png"))
 
             # 16: Settings Dialog Dark Theme — Help Accordion (topics 1 & 5 expanded)
-            sdlg.tabs.setCurrentIndex(4)
+            sdlg.tabs.setCurrentIndex(TAB_HELP)
             sdlg.help_topics[0][0].setChecked(True)
             sdlg.help_topics[4][0].setChecked(True)
             _grab(sdlg, app, os.path.join(out_dir, "16_settings_help_accordion_dark.png"))
@@ -377,10 +393,11 @@ def main() -> None:
             dock3.apply_theme()
 
             fake_layers = [
-                {"id": "l1", "name": "desa_poly", "selected": 4},
-                {"id": "l2", "name": "jalan_arteri", "selected": 0},
-                {"id": "l3", "name": "sungai_utama", "selected": 2},
+                {"id": "l1", "name": "desa_poly", "entity_type": "polygon", "selected": 4},
+                {"id": "l2", "name": "jalan_arteri", "entity_type": "line", "selected": 0},
+                {"id": "l3", "name": "dem_sesayap.tif", "entity_type": "raster", "selected": 0},
             ]
+            dock3.resize(360, 720)
             with patch.object(dock3, "_loaded_layers_snapshot", return_value=(fake_layers, "l1")):
                 dock3.show()
                 for _ in range(4):
@@ -444,7 +461,7 @@ def main() -> None:
             settings.setValue("aigis/ui_theme", "dark")
             settings.setValue("aigis/ui_language", "en")
             sdlg_dark = SettingsDialog(initial_tab=0)
-            sdlg_dark.resize(580, 480)
+            sdlg_dark.resize(680, 540)
             _grab(sdlg_dark, app, os.path.join(out_dir, "18_settings_dark_reopened.png"))
 
             sdlg_dark.tabs.setCurrentIndex(1)  # CLI tab with real-time status & Browse button
@@ -463,28 +480,234 @@ def main() -> None:
             sdlg_dark.close()
             sdlg_dark.deleteLater()
 
-            # 20 & 21: v1.5.1 NotificationToast (Light & Dark)
+            # 20 & 21: v1.6.0 Native OS Fallback Header Badge (Light) & Settings -> Skills Tab (Dark)
             settings.setValue("aigis/ui_theme", "light")
-            toast_light = NotificationToast(
-                title="AIGIS finished",
-                body="Buffer 50m layer created (92 features, EPSG:32650).",
-                kind="success",
-                timeout_ms=0,
-            )
-            _grab(toast_light, app, os.path.join(out_dir, "20_toast_light.png"))
-            toast_light.close()
-            toast_light.deleteLater()
+            dock_badge = AigisDock()
+            dock_badge.setFloating(True)
+            dock_badge.resize(360, 720)
+            dock_badge.apply_theme()
+            dock_badge.show_header_badge("Done", kind="info", duration_ms=10000)
+            _grab(dock_badge, app, os.path.join(out_dir, "20_toast_light.png"))
+            dock_badge.close()
+            dock_badge.deleteLater()
 
             settings.setValue("aigis/ui_theme", "dark")
-            toast_dark = NotificationToast(
-                title="AIGIS needs approval",
-                body="remove_layer [destructive] — waiting for confirmation.",
-                kind="permission",
-                timeout_ms=0,
+            sdlg_skills = SettingsDialog(initial_tab=TAB_SKILLS)
+            sdlg_skills.resize(680, 540)
+            _grab(sdlg_skills, app, os.path.join(out_dir, "21_toast_dark.png"))
+            sdlg_skills.close()
+            sdlg_skills.deleteLater()
+
+            # 22 & 23: v1.6.0 Non-Locking Reflow (280 px Light & 230 px Ultra-Narrow Dark)
+            settings.setValue("aigis/ui_theme", "light")
+            settings.setValue("aigis/permission_mode", "review")
+            host_280 = QWidget()
+            host_280.setFixedSize(280, 720)
+            host_lay = QVBoxLayout(host_280)
+            host_lay.setContentsMargins(0, 0, 0, 0)
+            dock_narrow = AigisDock(host_280)
+            dock_narrow.setFeatures(dock_narrow.DockWidgetFeature.NoDockWidgetFeatures)
+            dock_narrow.setTitleBarWidget(QWidget(dock_narrow))
+            dock_narrow.setFixedWidth(280)
+            host_lay.addWidget(dock_narrow)
+            dock_narrow._on_models_updated(
+                [{"id": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)"}],
+                "gemini-4-neon-medium",
+                persist=False,
             )
-            _grab(toast_dark, app, os.path.join(out_dir, "21_toast_dark.png"))
-            toast_dark.close()
-            toast_dark.deleteLater()
+            dock_narrow._context_tokens = 70_000
+            dock_narrow._turn_count = 1
+            dock_narrow._apply_responsive_composer(280)
+            dock_narrow.apply_theme()
+            _grab(host_280, app, os.path.join(out_dir, "22_dock_reflow_280_light.png"))
+
+            settings.setValue("aigis/ui_theme", "dark")
+            dock_narrow.set_permission_mode("turbo")
+            dock_narrow._context_tokens = 750_000
+            host_280.setFixedSize(230, 720)
+            dock_narrow.setFixedWidth(230)
+            dock_narrow._apply_responsive_composer(230)
+            dock_narrow.apply_theme()
+            _grab(host_280, app, os.path.join(out_dir, "23_dock_reflow_280_dark.png"))
+            host_280.close()
+            host_280.deleteLater()
+
+            # 24 & 25: v1.6.0 Context Window Popover (Dark) & 6-Type Atomic Mentions + Tier 3 in Turbo (Dark)
+            settings.setValue("aigis/ui_theme", "dark")
+            settings.setValue("aigis/acp_preset", "GitHub Copilot")
+            settings.setValue("aigis/permission_mode", "turbo")
+            dock_v16 = AigisDock()
+            dock_v16.setFloating(True)
+            dock_v16.resize(360, 760)
+            dock_v16._hide_welcome()
+            dock_v16._on_models_updated(
+                [{"id": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)"}],
+                "gemini-4-neon-medium",
+                persist=False,
+            )
+            dock_v16._append_card(
+                MessageCard(
+                    "user",
+                    'Add a 50 m buffer on @"Batas Administrasi" then render a map preview.',
+                    dock_v16.feed_container,
+                )
+            )
+            perm_t3 = PermissionCard(
+                202,
+                "remove_layer [reversible]",
+                [
+                    {"optionId": "allow", "kind": "allow_once"},
+                    {"optionId": "reject", "kind": "reject_once"},
+                ],
+                detail='{\n  "layer": "batas_lama_2022"\n}',
+                parent=dock_v16.feed_container,
+            )
+            dock_v16._append_card(perm_t3)
+            dock_v16._context_tokens = 750_000
+            dock_v16._context_estimated = True
+            dock_v16._turn_count = 4
+            dock_v16.apply_theme()
+            dock_v16.show()
+            for _ in range(4):
+                app.processEvents()
+
+            # Grab 24: Context Window segmented popover open above ring button
+            dock_v16._on_context_ring_clicked()
+            for _ in range(4):
+                app.processEvents()
+            pix_ctx = dock_v16.grab()
+            pop_pix = dock_v16.context_popup.grab()
+            rel_ctx = dock_v16.mapFromGlobal(dock_v16.context_popup.pos())
+            rx = max(6, min(rel_ctx.x(), pix_ctx.width() - pop_pix.width() - 6))
+            ry = max(44, min(rel_ctx.y(), pix_ctx.height() - pop_pix.height() - 56))
+            painter = QPainter(pix_ctx)
+            painter.drawPixmap(QPoint(rx, ry), pop_pix)
+            painter.end()
+            dock_v16.context_popup.close()
+            ctx_out = os.path.join(out_dir, "24_context_popover_dark.png")
+            pix_ctx.save(ctx_out, "PNG")
+            print(f"Saved: {ctx_out}")
+
+            # Grab 25: All 6 atomic colored mention types in ComposerInput + trailing text + '@' alignment
+            dock_v16.input.clear()
+            for sample_cand in (
+                {"id": "s1", "name": "buffer-qa", "entity_type": "skill", "trigger": "/"},
+                {"id": "l0", "name": "batas_admin", "entity_type": "layer", "trigger": "@"},
+                {"id": "l1", "name": "titik_kontrol", "entity_type": "point", "trigger": "@"},
+                {"id": "l2", "name": "jalan_arteri", "entity_type": "line", "trigger": "@"},
+                {"id": "l3", "name": "Batas Administrasi", "entity_type": "polygon", "trigger": "@"},
+                {"id": "l4", "name": "dem_sesayap.tif", "entity_type": "raster", "trigger": "@"},
+            ):
+                dock_v16.input.insert_mention(sample_cand, trailing_space=True)
+            cur_end = dock_v16.input.textCursor()
+            cur_end.movePosition(cur_end.MoveOperation.End)
+            cur_end.insertText("cek @")
+            dock_v16.input.setTextCursor(cur_end)
+            mention_layers = [
+                {"id": "l3", "name": "Batas Administrasi", "entity_type": "polygon", "selected": 2},
+                {"id": "l2", "name": "jalan_arteri", "entity_type": "line", "selected": 0},
+                {"id": "l4", "name": "dem_sesayap.tif", "entity_type": "raster", "selected": 0},
+            ]
+            with patch.object(dock_v16, "_loaded_layers_snapshot", return_value=(mention_layers, "l3")):
+                dock_v16._update_mention_popup()
+                _grab(dock_v16, app, os.path.join(out_dir, "25_atomic_mention_dark.png"))
+
+            # Grab 28: v1.6.1 Attach 2-column menu with soft hover & right-aligned muted extensions (Dark)
+            dock_v16.mention_popup.setVisible(False)
+            dock_v16.input.clear()
+            attach_menu = dock_v16.build_attach_menu()
+            attach_rows = getattr(attach_menu, "_attach_rows", [])
+            if attach_rows:
+                attach_rows[0].set_highlighted(True)
+            att_pos = dock_v16.attach_button.mapToGlobal(
+                QPoint(0, -attach_menu.sizeHint().height() - 2)
+            )
+            attach_menu.popup(att_pos)
+            for _ in range(4):
+                app.processEvents()
+            pix_att = dock_v16.grab()
+            att_pix = attach_menu.grab()
+            rel_att = dock_v16.mapFromGlobal(attach_menu.pos())
+            painter = QPainter(pix_att)
+            painter.drawPixmap(rel_att, att_pix)
+            painter.end()
+            attach_menu.close()
+            attach_menu.deleteLater()
+            att_out = os.path.join(out_dir, "28_attach_menu_dark.png")
+            pix_att.save(att_out, "PNG")
+            print(f"Saved: {att_out}")
+
+            # Grab 29: v1.6.1 Quote selection context menu + Allow Run permission card (Dark)
+            dock_q = AigisDock()
+            dock_q.setFloating(True)
+            dock_q.resize(360, 620)
+            dock_q._hide_welcome()
+            dock_q._on_models_updated([], "", persist=False)
+            dock_q._on_connected_info("Antigravity · Google AI Pro")
+            msg_ai = dock_q._make_message_card(
+                "assistant",
+                "Layer `desa_poly` memiliki 42 fitur pada sistem koordinat `EPSG:32749`.",
+            )
+            dock_q._append_card(msg_ai)
+            perm_run = PermissionCard(
+                303,
+                "run_pyqgis_script [code]",
+                [
+                    {"optionId": "allow", "kind": "allow_once"},
+                    {"optionId": "reject", "kind": "reject_once"},
+                ],
+                detail='print("FEATURES=" + str(len(QgsProject.instance().mapLayers())))',
+                parent=dock_q.feed_container,
+            )
+            dock_q._append_card(perm_run)
+            dock_q.apply_theme()
+            dock_q.show()
+            for _ in range(4):
+                app.processEvents()
+            cur_sel = msg_ai.browser.textCursor()
+            cur_sel.setPosition(6)
+            cur_sel.setPosition(15, cur_sel.MoveMode.KeepAnchor)
+            msg_ai.browser.setTextCursor(cur_sel)
+            q_menu = msg_ai.build_context_menu(QPoint(24, 24))
+            q_pos = msg_ai.browser.mapToGlobal(QPoint(48, 28))
+            q_menu.popup(q_pos)
+            for _ in range(4):
+                app.processEvents()
+            pix_q = dock_q.grab()
+            qm_pix = q_menu.grab()
+            rel_q = dock_q.mapFromGlobal(q_menu.pos())
+            painter = QPainter(pix_q)
+            painter.drawPixmap(rel_q, qm_pix)
+            painter.end()
+            q_menu.close()
+            q_menu.deleteLater()
+            q_out = os.path.join(out_dir, "29_quote_and_allow_run_dark.png")
+            pix_q.save(q_out, "PNG")
+            print(f"Saved: {q_out}")
+            dock_q.close()
+            dock_q.deleteLater()
+
+            dock_v16.close()
+            dock_v16.deleteLater()
+
+            # 26 & 27: v1.6.0 SettingsDialog Collapsible Sidebar (148 px Expanded Light & 48 px Collapsed Dark) + About Tab
+            settings.setValue("aigis/ui_theme", "light")
+            settings.setValue("aigis/ui_language", "en")
+            settings.setValue(SIDEBAR_SETTING_KEY, False)
+            sdlg_about_l = SettingsDialog(initial_tab=TAB_ABOUT)
+            sdlg_about_l.resize(680, 540)
+            sdlg_about_l.set_sidebar_collapsed(False, persist=False)
+            _grab(sdlg_about_l, app, os.path.join(out_dir, "26_settings_about_expanded_light.png"))
+            sdlg_about_l.close()
+            sdlg_about_l.deleteLater()
+
+            settings.setValue("aigis/ui_theme", "dark")
+            sdlg_about_d = SettingsDialog(initial_tab=TAB_ABOUT)
+            sdlg_about_d.resize(580, 540)
+            sdlg_about_d.set_sidebar_collapsed(True, persist=False)
+            _grab(sdlg_about_d, app, os.path.join(out_dir, "27_settings_about_collapsed_dark.png"))
+            sdlg_about_d.close()
+            sdlg_about_d.deleteLater()
         finally:
             settings.setValue("aigis/ui_theme", orig_theme)
             settings.setValue("aigis/ui_language", orig_lang)
@@ -492,6 +715,7 @@ def main() -> None:
             settings.setValue("aigis/memory_auto_learn", orig_auto_learn)
             settings.setValue("aigis/backend", orig_backend)
             settings.setValue("aigis/acp_preset", orig_preset)
+            settings.setValue(SIDEBAR_SETTING_KEY, orig_collapsed)
             if orig_perm:
                 settings.setValue("aigis/permission_mode", orig_perm)
             else:

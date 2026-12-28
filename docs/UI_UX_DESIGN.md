@@ -1,18 +1,16 @@
-# Dokumentasi UI & UX AIGIS (v1.4.0)
+# Dokumentasi UI & UX AIGIS (v1.6.0)
 
-Dokumen ini menjelaskan rancangan antarmuka (**UI**) dan pengalaman pengguna (**UX**) pada panel samping **AIGIS** di QGIS (`aigis/ui/`), termasuk struktur tata letak, sistem warna (*design tokens*), katalog komponen, serta alur interaksi pengguna.
+Dokumen ini menjelaskan rancangan antarmuka (**UI**) dan pengalaman pengguna (**UX**) pada panel samping **AIGIS** di QGIS (`aigis/ui/`) untuk rilis final **1.6.0** (*Living Topography*), termasuk struktur tata letak, sistem warna WCAG AA (58/58 pasangan terverifikasi), tipografi tunggal offline, paket 48 ikon SVG terkurasi dan 8 ikon siluet provider, katalog komponen, dan galeri tangkapan layar.
 
 ---
 
-## 1. Konsep & Prinsip Desain (v1.2)
+## 1. Prinsip Desain (v1.6.0 Living Topography)
 
-Pada versi `v1.2.0`, antarmuka AIGIS dirancang ulang dari gaya dialog Qt klasik menjadi **AI Sidebar modern** (terinspirasi dari Cursor / Claude / TerraLab) dengan 5 prinsip utama:
-
-1. **Ringkas & Tidak Padat:** Header dipadatkan menjadi 1 baris (`AIGIS` + status + 5 tombol ikon *ghost*) agar area percakapan jauh lebih lega.
-2. **Komposer Menyatu (*Unified Composer*):** Kolom ketik, tombol lampirkan (`📎`), pemilih model, dan tombol kirim (`Send ↑` / `■ Stop`) digabung dalam 1 kartu membulat di bagian bawah.
-3. **Umpan Balik Proses yang Jelas:** Pengguna tidak boleh merasa aplikasi "macet" — tersedia bar aktivitas animasi (`◌ Thinking...`) dan *tool step pill* dengan ikon status berwarna.
-4. **Anti-Melebar (*Zero Horizontal Overflow*):** Teks perintah panjang atau JSON tidak pernah mendorong tombol keluar dari batas panel dock.
-5. **Tema Konsisten & Instan:** Mendukung **Follow QGIS**, **Light**, dan **Dark** yang berubah seketika tanpa memutus sesi chat.
+1. **Living Topography & Tipografi Tunggal:** Menggunakan palet Light (`#F0F5FA` / `#FFFFFF` / `#E4EEF7` / `#E2F0FA`) dan Dark (`#08111F` / `#0E1B2E` / `#15263E` / `#0F2A3A`), 48 ikon SVG terkurasi plus 8 siluet provider (basis `#12192c`, viewBox `24×24`, stroke `1,75 px`) di `aigis/icons/ui/`, dan font offline tunggal **Plus Jakarta Sans** (bobot 200 sampai 800, angka tabular `tnum`) di `aigis/fonts/` tanpa CDN dan tanpa mencampur font monospace.
+2. **Komposer Satu Baris & Welcome Canvas:** Layar Welcome dipusatkan secara vertikal dengan emblem transparan, judul **"What are we mapping today?"**, dan kontur animasi lembut berbasis `QPainter` + `QTimer` (hanya di Welcome, dapat diatur `Subtle`/`Reduced`/`Off` di Settings). Seluruh kontrol aksi komposer menyatu dalam satu baris.
+3. **Kontrol Aman Berdasarkan Risiko:** Matriks izin 4x3 membedakan aksi baca, edit proyek reversibel (termasuk `remove_layer` yang dapat di-Undo), eksekusi kode PyQGIS, dan perubahan disk permanen (`delete_field`, `execute_sql_write`, `os.remove`, `subprocess`) yang selalu meminta persetujuan manual bahkan pada mode `Turbo`.
+4. **Reflow Bebas Non-Locking (< 280 px):** Panel dock tidak mengunci lebar minimum (`minimumSizeHint` `0`), tetap merapat rapi pada `280 px`, dan beralih ke mode ultra-ringkas di bawah `255 px` agar tidak menahan lebar panel QGIS lain.
+5. **Kontras WCAG AA & Tema Instan:** Mendukung **Follow QGIS**, **Light**, dan **Dark** yang berubah seketika tanpa memutus sesi chat, dengan kontras teks minimal 4,5:1 dan batas komponen UI minimal 3,0:1.
 
 ---
 
@@ -21,163 +19,163 @@ Pada versi `v1.2.0`, antarmuka AIGIS dirancang ulang dari gaya dialog Qt klasik 
 Panel utama (`aigis/ui/dock.py`, lebar minimum `280 px`) tersusun secara vertikal menjadi **4 zona**:
 
 ```text
-+-------------------------------------------------------+
-| [1] HEADER (AigisHeader)                              |
-|  AIGIS  ● Ready               [↩] [＋] [◷] [↻] [⚙]   |
-+-------------------------------------------------------+
-| [2] CHAT FEED (AigisFeedScroll)                       |
-|  +-------------------------------------------------+  |
-|  | ✦ AIGIS                                         |  |
-|  | Your AI geospatial assistant in QGIS            |  |
-|  | [ → Inspect loaded layers                     ] |  |
-|  | [ → Add Esri satellite basemap                ] |  |
-|  | [ → Render map preview                        ] |  |
-|  +-------------------------------------------------+  |
-|                                                       |
-|  [User Bubble]   "Tambahkan basemap esri..."          |
-|  [Step Pill]     ✓ add_basemap              142 ms ▸  |
-|  [Assistant]     ✦ AIGIS — Basemap berhasil dimuat.   |
-+-------------------------------------------------------+
-| [3] ACTIVITY BAR (AigisActivityBar, tampil saat aktif)|
-|  ◌ Thinking...                                        |
-+-------------------------------------------------------+
-| [4] COMPOSER (AigisComposer)                          |
-|  Ask AIGIS anything about your map… (Enter to send)   |
-|  ---------------------------------------------------  |
-|  [📎] [ Gemini 4 Neon (High) ▾ ]           [ Send ↑ ] |
-+-------------------------------------------------------+
++---------------------------------------------------------------+
+| [1] HEADER (AigisHeader)                                      |
+|  AIGIS  ● Ready            [Undo] [New] [Hist] [Re] [Bug] [⚙] |
++---------------------------------------------------------------+
+| [2] CHAT FEED (AigisFeedScroll)                               |
+|  Welcome Hero (3 chip cepat) / User Bubble / TurnStepsGroup   |
+|  Assistant Card / PermissionCard (Tier 1/2/3) / ImagePreview  |
++---------------------------------------------------------------+
+| [3] ACTIVITY BAR (tampil saat backend bekerja)                |
+|  ◌ Thinking…                                                  |
++---------------------------------------------------------------+
+| [4] COMPOSER (satu baris aksi, reflow hingga 280 px)          |
+|  Ask AIGIS anything about your map… (@mention atomik 6 tipe)  |
+|  -----------------------------------------------------------  |
+|  [Attach] [Neon Medium ▾] [Default ▾]          [○] [Send]     |
++---------------------------------------------------------------+
 ```
 
 ### Pemetaan File Komponen UI
 | File | Tanggung Jawab |
 | :--- | :--- |
-| [dock.py](../aigis/ui/dock.py) | Panel dock utama, header, feed scroll, welcome hero, activity bar, dan composer. |
-| [theme.py](../aigis/ui/theme.py) | Deteksi tema (`is_dark()`), palet warna Light/Dark (`card_colors()`), dan QSS global (`dock_stylesheet()`). |
-| [message_card.py](../aigis/ui/message_card.py) | Bubble pesan `user`, kartu jawaban `assistant` (Markdown + CSS), dan info `system`. |
-| [step_card.py](../aigis/ui/step_card.py) | Grup langkah *collapsible* (`TurnStepsGroup`) dan baris langkah tool (`StepCard`) yang menampilkan status eksekusi, durasi, serta detail JSON. |
-| [permission_card.py](../aigis/ui/permission_card.py) | Kartu persetujuan aksi berisiko tinggi dengan tombol **Approve** & **Reject**. |
-| [image_card.py](../aigis/ui/image_card.py) | Kartu pratinjau gambar PNG (`QPixmap`, lebar `320 px`) + tombol **Open**. |
-| [settings_dialog.py](../aigis/ui/settings_dialog.py) | Dialog pengaturan 4 tab (*General*, *CLI*, *API-Key*, *Help*) lengkap dengan tombol bantuan `?` di setiap opsi. |
-| [history_dialog.py](../aigis/ui/history_dialog.py) | Dialog riwayat sesi chat (SQLite) dengan daftar sesi dan pratinjau isi. |
+| [dock.py](../aigis/ui/dock.py) | Panel dock utama, header, feed scroll, welcome hero, activity bar, `ComposerInput` atomik 6 tipe `@mention`, Attach 2 tahap, `ModelEffortButton`, `ContextRingButton` + `ContextWindowPopup`, dan reflow 280 px. |
+| [layout_dock.py](../aigis/ui/layout_dock.py) | Integrasi ikon toolbar dan dock AIGIS di jendela Print Layout Designer dengan konteks nama layout dan status Atlas. |
+| [theme.py](../aigis/ui/theme.py) | Pemuatan font offline `ensure_ui_font()`, deteksi tema `is_dark()`, `card_colors()`, `mention_colors()` (6 tipe), `context_ring_colors()`, dan stylesheet widget/dialog. |
+| [icons.py](../aigis/ui/icons.py) | Engine render 46 ikon SVG HiDPI (`svg_pixmap()`, `svg_icon()`), `emblem_pixmap()`, dan `clear_svg_cache()`. |
+| [message_card.py](../aigis/ui/message_card.py) | Bubble pesan `user` (thumbnail klik-besar), kartu jawaban `assistant`, dan info `system`. |
+| [step_card.py](../aigis/ui/step_card.py) | Grup langkah *collapsible* (`TurnStepsGroup`) dan baris langkah tool (`StepCard`). |
+| [permission_card.py](../aigis/ui/permission_card.py) | Kartu persetujuan 3 tingkat risiko (Tier 1 Baca, Tier 2 Modifikasi bisa di-Undo, Tier 3 Destruktif wajib konfirmasi manual). |
+| [image_card.py](../aigis/ui/image_card.py) | Kartu pratinjau gambar peta PNG + tombol **Open**. |
+| [image_preview_dialog.py](../aigis/ui/image_preview_dialog.py) | Dialog pratinjau gambar ukuran penuh saat pengguna mengklik chip lampiran atau thumbnail pesan. |
+| [native_notify.py](../aigis/ui/native_notify.py) | Pengirim notifikasi bawaan OS (Windows Toast / Action Center, macOS, Linux) dengan fallback lencana header 4 detik. |
+| [welcome_canvas.py](../aigis/ui/welcome_canvas.py) | Latar kontur Living Topography khusus layar Welcome berbasis `QPainter` + `QTimer` (maksimal 30 fps, jeda otomatis). |
+| [bug_report.py](../aigis/ui/bug_report.py) | Pembaca versi dinamis `read_aigis_version()`, info sistem tersanitasi `<USER_HOME>/<QGIS_PROFILE>/aigis/`, dan pembuat tautan GitHub Issue. |
+| [settings_dialog.py](../aigis/ui/settings_dialog.py) | Dialog pengaturan 7 tab (*General*, *CLI*, *API-Key*, *Skills*, *Users*, *Help*, *About*) dengan sidebar kiri collapsible (`148 px` / `48 px`, `Ctrl+B`). |
+| [history_dialog.py](../aigis/ui/history_dialog.py) | Dialog riwayat sesi chat (SQLite) dengan pencarian, multi-select, dan pemulihan token context window. |
 
 ---
 
-## 3. Sistem Warna & Tema (*Design Tokens*)
+## 3. Sistem Warna & Token WCAG AA (`aigis/ui/theme.py`)
 
-AIGIS membaca preferensi tema dari `aigis/ui_theme` (`auto`, `light`, `dark`). Pada mode **Follow QGIS (`auto`)**, fungsi `is_dark()` membaca palet aplikasi utama (`QApplication.palette()`) sehingga tidak terpengaruh oleh stylesheet internal panel saat beralih dari Dark ke Light.
-
-### Palet Warna Utama (`card_colors()` di `theme.py`)
+### Palet Inti (`card_colors(dark)["ui"]`)
 
 | Token | Light Mode | Dark Mode | Fungsi |
 | :--- | :--- | :--- | :--- |
-| `ui.surface` | `#F8FAFC` | `#14171C` | Latar belakang utama area feed chat |
-| `ui.panel` | `#FFFFFF` | `#1C2027` | Latar header, welcome card, activity bar |
-| `ui.border` | `#E2E8F0` | `#2B313C` | Garis tepi halus antar komponen |
-| `ui.text` | `#0F172A` | `#E2E8F0` | Teks utama |
-| `ui.muted` | `#64748B` | `#8B95A5` | Teks sekunder, status, durasi |
-| `ui.accent` | `#2563EB` | `#3B82F6` | Tombol utama (`Send ↑`, `Approve`), highlight fokus |
-| `ui.danger` | `#DC2626` | `#EF4444` | Tombol `■ Stop` & status error |
-| `user.bg` / `border` | `#E8F1FD` / `#C7DDFB` | `#1D3658` / `#2F5485` | Bubble pesan pengguna |
-| `assistant.bg` | `#FFFFFF` | `#1E222A` | Kartu jawaban AIGIS |
-| `step.ok` / `err` / `run` | `#10B981` / `#EF4444` / `#D97706` | `#34D399` / `#F87171` / `#FBBF24` | Ikon status tool (`✓`, `✕`, `◌`) |
-| `perm.bg` / `border` | `#FFFBEB` / `#F59E0B` | `#2B2214` / `#8F6522` | Kartu konfirmasi aksi destruktif |
+| `surface` | `#F4F7F9` | `#0F1419` | Latar belakang utama area feed chat |
+| `panel` / `composer_bg` | `#FFFFFF` | `#161C24` | Latar header, welcome card, dan komposer |
+| `elevated` | `#FFFFFF` | `#1E2631` | Latar kontrol terangkat dan hover chip |
+| `border` / `border_subtle` | `#64748B` / `#CBD5E1` | `#58687E` / `#26303E` | Garis batas UI aktif dan pembatas halus |
+| `text` / `muted` | `#0F172A` / `#475569` | `#EEF2F6` / `#94A3B8` | Teks utama dan teks sekunder |
+| `accent` / `accent_fg` | `#047857` / `#FFFFFF` | `#34D399` / `#042F2E` | Tombol primer (`Send`, `Approve`) dan identitas utama |
+| `cyan` / `link` | `#0E7490` | `#67E8F9` | Tautan dan segmen `Instructions and tools` |
+| `focus` / `geo_blue` | `#1D4ED8` | `#93C5FD` | Focus ring keyboard |
+| `warn` | `#B45309` | `#FCD34D` | Peringatan context window (70–89%) dan aksen `Turbo` |
+| `danger` | `#B91C1C` | `#DC2626` | Tombol Stop dan status kritis |
+
+### Ambang Cincin Context Window (`context_ring_colors(dark)`)
+- **Normal (0–69%):** `#047857` (Light) / `#34D399` (Dark)
+- **Peringatan (70–89%):** `#B45309` (Light) / `#FCD34D` (Dark)
+- **Kritis (90–100%):** `#B91C1C` (Light) / `#FCA5A5` (Dark)
+
+### Warna 6 Tipe Mention Atomik (`mention_colors(dark)`)
+
+| Tipe | Ikon SVG | Light (`fg` / `bg`) | Dark (`fg` / `bg`) |
+| :--- | :--- | :--- | :--- |
+| `skill` | `mention_skill.svg` | `#3730A3` / `#EEF2FF` | `#A5B4FC` / `#1E1B4B` |
+| `layer` | `mention_layer.svg` | `#0E7490` / `#ECFEFF` | `#67E8F9` / `#083344` |
+| `point` | `mention_point.svg` | `#1D4ED8` / `#EFF6FF` | `#93C5FD` / `#172554` |
+| `line` | `mention_line.svg` | `#92400E` / `#FFFBEB` | `#FCD34D` / `#2E2210` |
+| `polygon` | `mention_polygon.svg` | `#065F46` / `#ECFDF5` | `#6EE7B7` / `#0D2B24` |
+| `raster` | `mention_raster.svg` | `#9A3412` / `#FFF7ED` | `#FDBA74` / `#2C160C` |
 
 ---
 
-## 4. Katalog Komponen & State UX
-
-### A. Welcome Hero (`AigisWelcomeCard`)
-- Muncul saat chat kosong atau setelah klik **New Chat (`＋`)**.
-- Berisi judul `✦ AIGIS`, subjudul singkat, dan **3 tombol chip cepat** (*Inspect loaded layers*, *Add Esri satellite basemap*, *Render map preview*).
-- Otomatis hilang setelah pengguna mengirim pesan pertama atau melampirkan file.
-
-### B. Kartu Pesan (`MessageCard`)
-- **User:** Bubble membulat (`radius: 12px`), label header disembunyikan agar tampilan terasa seperti chat modern.
-- **Assistant:** Kartu lapang (`radius: 10px`) dengan header `✦ AIGIS`, mendukung Markdown, tabel, blok kode (`Consolas`), dan tautan klik-langsung.
-- **System:** Pil info ringkas (`radius: 8px`) untuk notifikasi non-kritis (mis. file dimuat, undo selesai, error).
-
-### C. Pil Langkah Tool (`StepCard`)
-- **State `running`:** Menampilkan `◌` (amber).
-- **State `ok`:** Menampilkan `✓` (hijau) + durasi (`ms`).
-- **State `err`:** Menampilkan `✕` (merah) + detail error.
-- Judul dipotong otomatis maksimal `110` karakter (`…`) dengan teks penuh tersedia di *tooltip*; detail argumen/hasil dapat dibuka-tutup lewat tombol `▸` / `▾`.
-
-### D. Kartu Konfirmasi (`PermissionCard`)
-- Muncul sebelum aksi destruktif, skrip PyQGIS, atau aksi plugin pihak ketiga.
-- Menampilkan judul izin, pratinjau kode/argumen (`QPlainTextEdit` *word-wrapped*), serta tombol **Reject** (sekunder) dan **Approve** (aksen biru).
-- Setelah diklik, kedua tombol langsung terkunci dan label berubah menjadi `— Approved` atau `— Rejected`.
-
-### E. Kartu Pratinjau Gambar (`ImagePreviewCard`)
-- Menampilkan thumbnail PNG hasil `render_map_preview` / `render_layout_preview` (diskalakan halus ke lebar `320 px`), nama file, dan tombol **Open** untuk membuka file di penampil gambar bawaan OS.
-
-### F. Bar Aktivitas & Pemilih Model
-- **Activity Bar:** Muncul otomatis saat status `connecting` atau `busy` dengan animasi titik setiap `350 ms` (`◌ Thinking.`, `..`, `...`).
-- **Model Dropdown (`AigisModelCombo`):** Otomatis terisi dari ACP (`availableModels`) atau BYOK, mempertahankan daftar model saat **New Chat**, dan mencocokkan awalan ID model agar tidak ada duplikat entri mentah.
-
----
-
-## 5. Alur Interaksi Pengguna (UX Flow)
+## 4. Alur Interaksi Utama
 
 ```mermaid
 flowchart TD
     A["Pengguna buka panel AIGIS"] --> B["Tampil Welcome Hero + 3 Quick Chips"]
-    B --> C["Ketik perintah / klik chip / drag-drop file"]
+    B --> C["Ketik perintah, @mention atomik, atau Attach 2 tahap"]
     C --> D["Welcome Hero hilang, Bubble User muncul"]
-    D --> E["Activity Bar aktif (◌ Thinking...) & Tombol Send -> Stop"]
-    E --> F{"Tool berisiko?"}
-    F -- "Tidak (Read / Reversible)" --> G["StepCard jalan otomatis + Catat Undo"]
-    F -- "Ya (Destructive / Script)" --> H["Tampil PermissionCard (Approve / Reject)"]
-    H -- "Approve" --> G
-    H -- "Reject" --> I["StepCard ✕ Ditolak"]
-    G --> J{"Ada preview_path?"}
-    J -- "Ya" --> K["Tampil ImagePreviewCard + Tombol Open"]
-    J -- "Tidak" --> L["Streaming Jawaban Assistant (✦ AIGIS)"]
-    K --> L
-    L --> M["Activity Bar hilang, Tombol ↩ Undo aktif"]
+    D --> E["Activity Bar aktif dan tombol Send berubah ke Stop"]
+    E --> F{"Tingkat risiko tool?"}
+    F -- "Tier 1 (Baca)" --> G["Jalan otomatis"]
+    F -- "Tier 2 (Modifikasi)" --> H["Jalan + catat Undo (sesuai mode izin)"]
+    F -- "Tier 3 (Destruktif)" --> I["Wajib PermissionCard manual (termasuk di Turbo)"]
+    I -- "Approve" --> H
+    I -- "Reject" --> J["Dibatalkan"]
+    G --> K["Streaming jawaban Assistant + Toast selesai"]
+    H --> K
 ```
 
-### Alur Pengaturan Non-Destruktif
-Mengubah **Theme** (`Follow QGIS` / `Light` / `Dark`) atau **UI Language** (`en` / `id` / `auto`) di **⚙ Settings** langsung memanggil `apply_theme()` dan `_sync_translator()` **tanpa memutus koneksi agen** (`backend`) yang sedang aktif.
+### Pintasan Keyboard
+- `Enter` / `Ctrl+Enter`: Kirim pesan.
+- `Shift+Enter`: Baris baru di kotak input.
+- `Esc`: Hentikan proses AI yang sedang berjalan.
+- `Backspace` / `Delete`: Menghapus token `@mention` atomik secara utuh.
+- `Ctrl+B` (di `SettingsDialog`): Ciutkan atau lebarkan sidebar navigasi (`148 px` / `48 px`).
+- Pintasan global `Ctrl+Alt+G` tidak dipakai lagi sejak `v1.5.0` karena sering bentrok di QGIS.
 
 ---
 
-## 6. Standar Responsivitas, Shortcut & Qt5/Qt6
+## 5. Galeri Screenshot UI/UX (v1.6.0)
 
-- **Anti-Overflow:** Semua kartu (`MessageCard`, `StepCard`, `PermissionCard`, `ImagePreviewCard`) memakai `QSizePolicy.Policy.Ignored` secara horizontal dan `setMinimumWidth(0)` agar panel dapat dipersempit hingga `280 px` tanpa scrollbar horizontal.
-- **Shortcut Keyboard:**
-  - `Ctrl+Alt+G`: Buka/tutup panel AIGIS dari jendela utama QGIS.
-  - `Enter` / `Ctrl+Enter`: Kirim pesan.
-  - `Shift+Enter`: Tambah baris baru di kolom ketik.
-  - `Esc`: Hentikan proses AI yang sedang berjalan (*Stop*).
-- **Kompatibilitas Qt5 & Qt6:** Seluruh widget hanya mengimpor dari `qgis.PyQt.*`, menggunakan *scoped enums* (mis. `Qt.AlignmentFlag.AlignCenter`, `QSizePolicy.Policy.Ignored`), dan tidak pernah memakai `.exec_()`.
+Seluruh 27 tangkapan layar di bawah ini dirender langsung dari widget Qt AIGIS v1.6.0 melalui `scripts/capture_ui_screenshots.py` dan tersimpan di [screenshots](screenshots/).
 
----
-
-## 7. Galeri Screenshot UI/UX (v1.4.0)
-
-Semua tangkapan layar di bawah ini dirender langsung dari widget Qt AIGIS v1.4.0 melalui `scripts/capture_ui_screenshots.py` dan tersimpan di [screenshots](screenshots/):
-
-| Tampilan Awal & Composer (Light) | Tampilan Awal & Composer (Dark) |
+| Tampilan Awal (Light) | Tampilan Awal (Dark) |
 | :---: | :---: |
 | ![Welcome Light](screenshots/01_welcome_light.png) | ![Welcome Dark](screenshots/02_welcome_dark.png) |
 
-| Alur Chat, Blockquote, `TurnStepsGroup`, & Staging (Light) | Alur Chat, Blockquote, `TurnStepsGroup`, & Staging (Dark) |
+| Alur Chat (Light) | Alur Chat (Dark) |
 | :---: | :---: |
 | ![Chat Flow Light](screenshots/03_chat_flow_light.png) | ![Chat Flow Dark](screenshots/04_chat_flow_dark.png) |
 
-| Langkah Tool Terbuka, Pesan Cancel, Error `!`, & Multi-Baris | Riwayat Percakapan (`HistoryDialog`) |
+| Reflow 280 px (Light) | Reflow 280 px (Dark) |
 | :---: | :---: |
-| ![Expanded Steps & Error](screenshots/11_steps_expanded_error_cancel.png) | ![History Dialog](screenshots/06_history_dialog.png) |
+| ![Reflow 280 Light](screenshots/22_dock_reflow_280_light.png) | ![Reflow 280 Dark](screenshots/23_dock_reflow_280_dark.png) |
 
-| Pengaturan — Tab `General` | Pengaturan — Tab `CLI` & Pop-up `?` |
+| Popup Context Window (Dark) | Mention Atomik 6 Tipe (Dark) |
 | :---: | :---: |
-| ![Settings General](screenshots/08_settings_general_cli.png) | ![Settings CLI Hint](screenshots/09_settings_cli_hint.png) |
+| ![Context Popover Dark](screenshots/24_context_popover_dark.png) | ![Atomic Mention Dark](screenshots/25_atomic_mention_dark.png) |
 
-| Pengaturan — Tab `API-Key` | Pengaturan — Tab `Help` (EN) & `Bantuan` (ID) |
+| `@mention` & Context Bar (Light) | Context Warning (Dark) |
 | :---: | :---: |
-| ![Settings API-Key](screenshots/05_settings_dialog.png) | ![Settings Help EN](screenshots/07_settings_help.png) |
+| ![Dock Mention Light](screenshots/12_dock_mention_context_light.png) | ![Context Warn Dark](screenshots/13_dock_context_warn_dark.png) |
 
-| Pengaturan — Terjemahan Langsung Bahasa Indonesia |
+| Langkah Tool Terbuka & Error | Dialog Pratinjau Gambar |
+| :---: | :---: |
+| ![Expanded Steps](screenshots/11_steps_expanded_error_cancel.png) | ![Image Preview](screenshots/14_image_preview_dialog.png) |
+
+| Riwayat (`HistoryDialog`) | Menu Report a Bug |
+| :---: | :---: |
+| ![History Dialog](screenshots/06_history_dialog.png) | ![Bug Report Menu](screenshots/17_bug_report_menu.png) |
+
+| Toast Notifikasi (Light) | Toast Notifikasi (Dark) |
+| :---: | :---: |
+| ![Toast Light](screenshots/20_toast_light.png) | ![Toast Dark](screenshots/21_toast_dark.png) |
+
+| Settings `About` Expanded (Light) | Settings `About` Collapsed (Dark) |
+| :---: | :---: |
+| ![About Expanded Light](screenshots/26_settings_about_expanded_light.png) | ![About Collapsed Dark](screenshots/27_settings_about_collapsed_dark.png) |
+
+| Settings `API-Key` | Settings `General` |
+| :---: | :---: |
+| ![Settings API-Key](screenshots/05_settings_dialog.png) | ![Settings General](screenshots/08_settings_general_cli.png) |
+
+| Settings `CLI` Hint | Settings `CLI` Status (Dark) |
+| :---: | :---: |
+| ![Settings CLI Hint](screenshots/09_settings_cli_hint.png) | ![Settings CLI Status Dark](screenshots/19_settings_cli_status_dark.png) |
+
+| Settings `Dark` Reopened | Settings `Users` (Dark) |
+| :---: | :---: |
+| ![Settings Dark Reopened](screenshots/18_settings_dark_reopened.png) | ![Settings Dark Users](screenshots/15_settings_dark_users.png) |
+
+| Settings `Help` Accordion (Dark) | Settings `Help` (EN) |
+| :---: | :---: |
+| ![Settings Help Accordion Dark](screenshots/16_settings_help_accordion_dark.png) | ![Settings Help EN](screenshots/07_settings_help.png) |
+
+| Settings `Bantuan` (ID) |
 | :---: |
 | ![Settings Help ID](screenshots/10_settings_help_id.png) |
-

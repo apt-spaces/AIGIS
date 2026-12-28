@@ -207,24 +207,25 @@ class V150FeaturesTests(unittest.TestCase):
             self.assertIsNotNone(dock._welcome_widget)
             self.assertIsNotNone(dock._welcome_sub)
             self.assertTrue(dock._welcome_sub.text().strip())
-            self.assertGreater(len(dock._welcome_chips), 0)
+            self.assertEqual(len(dock._welcome_chips), 0)
 
             # Dark theme stylesheets in theme.py, SettingsDialog, HistoryDialog
+            dark_surface = card_colors(True)["ui"]["surface"]
             dark_css = dialog_stylesheet(True, "AigisSettingsDialog")
-            self.assertIn("#14171C", dark_css)
+            self.assertIn(dark_surface, dark_css)
             self.assertIn("QTabBar::tab:selected", dark_css)
 
             sdlg = SettingsDialog()
             sdlg.theme_combo.setCurrentIndex(sdlg.theme_combo.findData("dark"))
             sdlg.apply_theme()
-            self.assertIn("#14171C", sdlg.styleSheet())
+            self.assertIn(dark_surface, sdlg.styleSheet())
             sdlg.close()
             sdlg.deleteLater()
 
             with tempfile.TemporaryDirectory() as tmp:
                 store = HistoryStore(os.path.join(tmp, "h.db"))
                 hdlg = HistoryDialog(store)
-                self.assertIn("#14171C", hdlg.styleSheet())
+                self.assertIn(dark_surface, hdlg.styleSheet())
                 hdlg.close()
                 hdlg.deleteLater()
 

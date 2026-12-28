@@ -43,12 +43,10 @@ from aigis.storage.settings import (
 from aigis.ui.bug_report import collect_debug_info
 from aigis.ui.dock import AigisDock
 from aigis.ui.layout_dock import AigisLayoutDock, describe_layout_context
-from aigis.ui.notification_toast import (
-    NotificationToast,
-    dismiss_active_toast,
+from aigis.ui.native_notify import (
     notifications_enabled,
+    send_native_notification,
     set_notifications_enabled,
-    show_notification_toast,
 )
 from aigis.ui.settings_dialog import SettingsDialog
 from aigis.ui.theme import card_colors, dialog_stylesheet
@@ -136,7 +134,6 @@ class V151FeaturesTests(unittest.TestCase):
             cls._app.initQgis()
 
     def setUp(self):
-        dismiss_active_toast()
         s = QgsSettings()
         s.beginGroup("aigis")
         s.remove("")
@@ -144,7 +141,6 @@ class V151FeaturesTests(unittest.TestCase):
         clear_all_api_keys()
 
     def tearDown(self):
-        dismiss_active_toast()
         s = QgsSettings()
         s.beginGroup("aigis")
         s.remove("")
@@ -233,54 +229,45 @@ class V151FeaturesTests(unittest.TestCase):
             dlg.close()
             dlg.deleteLater()
 
-        # Disabled -> show_notification_toast returns None
-        self.assertIsNone(show_notification_toast("Done", "Body", kind="success"))
-
-        # Re-enable and verify Light & Dark NotificationToast + Dock triggers
+        # Verify native notification + 4s inline header badge fallback & Dock triggers
         set_notifications_enabled(True)
         self.assertTrue(notifications_enabled())
 
-        QgsSettings().setValue("aigis/ui_theme", "light")
-        toast_light = show_notification_toast("AIGIS finished", "Buffer created.", kind="success", timeout_ms=0)
-        self.assertIsInstance(toast_light, NotificationToast)
-        self.assertIn("#", toast_light.styleSheet())
-        dismiss_active_toast()
-
-        QgsSettings().setValue("aigis/ui_theme", "dark")
-        toast_dark = show_notification_toast("AIGIS error", "Failed.", kind="error", timeout_ms=0)
-        self.assertIsInstance(toast_dark, NotificationToast)
-        self.assertIn(card_colors(True)["ui"]["panel"], toast_dark.styleSheet())
-        dismiss_active_toast()
+        # On headless offscreen platform, send_native_notification returns False -> header badge fallback
+        with patch("aigis.ui.native_notify._is_headless_platform", return_value=True):
+            self.assertFalse(send_native_notification("AIGIS finished", "Buffer created.", kind="success"))
 
         dock = AigisDock()
         try:
-            with patch("aigis.ui.dock.show_notification_toast") as mock_toast:
-                # 1) Completion triggers success toast
+            with patch("aigis.ui.dock.send_native_notification", return_value=False) as mock_notify:
+                # 1) Completion triggers notification + header badge fallback
                 dock._on_prompt_finished("end_turn")
-                self.assertEqual(mock_toast.call_count, 1)
-                self.assertEqual(mock_toast.call_args.kwargs.get("kind"), "success")
+                self.assertEqual(mock_notify.call_count, 1)
+                self.assertEqual(mock_notify.call_args.kwargs.get("kind"), "success")
+                self.assertFalse(dock.header_notice_badge.isHidden())
+                self.assertEqual(dock.header_notice_badge.text(), "Done")
 
-                # Cancelled does NOT trigger toast
-                mock_toast.reset_mock()
+                # Cancelled does NOT trigger notification
+                mock_notify.reset_mock()
                 dock._on_prompt_finished("cancelled")
-                self.assertEqual(mock_toast.call_count, 0)
+                self.assertEqual(mock_notify.call_count, 0)
 
-                # 2) Error triggers error toast (with plain text body)
+                # 2) Error triggers error notification (with plain text body)
                 dock._on_error("**Fatal** `err`")
-                self.assertEqual(mock_toast.call_count, 1)
-                self.assertEqual(mock_toast.call_args.kwargs.get("kind"), "error")
-                self.assertNotIn("**", mock_toast.call_args.kwargs.get("body", ""))
+                self.assertEqual(mock_notify.call_count, 1)
+                self.assertEqual(mock_notify.call_args.kwargs.get("kind"), "error")
+                self.assertNotIn("**", mock_notify.call_args.kwargs.get("body", ""))
 
-                # 3) Permission request (executor + ACP) triggers permission toast
-                mock_toast.reset_mock()
-                dock._on_executor_confirmation("c1", "remove_layer", {"layer": "tmp"}, "destructive")
-                self.assertEqual(mock_toast.call_count, 1)
-                self.assertEqual(mock_toast.call_args.kwargs.get("kind"), "permission")
+                # 3) Permission request (executor + ACP) triggers permission notification
+                mock_notify.reset_mock()
+                dock._on_executor_confirmation("c1", "delete_field", {"layer": "tmp", "field": "x"}, "destructive")
+                self.assertEqual(mock_notify.call_count, 1)
+                self.assertEqual(mock_notify.call_args.kwargs.get("kind"), "permission")
 
-                mock_toast.reset_mock()
+                mock_notify.reset_mock()
                 dock._on_permission_requested(7, "Run shell command", [{"optionId": "allow", "kind": "allow_once"}])
-                self.assertEqual(mock_toast.call_count, 1)
-                self.assertEqual(mock_toast.call_args.kwargs.get("kind"), "permission")
+                self.assertEqual(mock_notify.call_count, 1)
+                self.assertEqual(mock_notify.call_args.kwargs.get("kind"), "permission")
         finally:
             dock.close()
             dock.deleteLater()
@@ -446,21 +433,22 @@ class V151FeaturesTests(unittest.TestCase):
                 ],
                 "high",
             )
-            self.assertIn("(High)", dock.model_button.text())
+            self.assertEqual(dock.model_button.text(), "Claude Sonnet 4 High")
             self.assertTrue(dock.model_button.isEnabled())
 
             dock._select_effort_id("low")
-            self.assertIn("(Low)", dock.model_button.text())
+            self.assertEqual(dock.model_button.text(), "Claude Sonnet 4 Low")
             self.assertEqual(fake.effort_calls, ["low"])
 
-            # No duplicate effort suffix when model name already includes (High)
+            # No duplicate effort suffix and no confusing '4' in Gemini 4 Neon
             dock._on_models_updated(
                 [{"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"}],
                 "gemini-4-neon-high",
                 persist=False,
             )
             dock._on_effort_updated([{"id": "high", "name": "High"}], "high")
-            self.assertEqual(dock.model_button.text().count("(High)"), 1)
+            self.assertEqual(dock.model_button.text(), "Neon High")
+            self.assertEqual(dock.model_button.text().count("High"), 1)
         finally:
             dock.close()
             dock.deleteLater()
@@ -752,7 +740,7 @@ class V151FeaturesTests(unittest.TestCase):
                 }
             )
             self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-high")
-            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (High) ▾")
+            self.assertEqual(dock.model_button.text(), "Hydrogen High")
 
             # Selecting Low variant inside same model family must only send thought_level (not model)
             sent_payloads.clear()
@@ -761,7 +749,7 @@ class V151FeaturesTests(unittest.TestCase):
             self.assertEqual(len(sent_payloads), 1)
             self.assertEqual(sent_payloads[0]["params"]["configId"], "thought_level")
             self.assertEqual(sent_payloads[0]["params"]["value"], "low")
-            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Low) ▾")
+            self.assertEqual(dock.model_button.text(), "Hydrogen Low")
 
             # Agent replies with base model ID + thought_level=low -> must NOT snap back to High!
             rpc_id = sent_payloads[0]["id"]
@@ -775,7 +763,7 @@ class V151FeaturesTests(unittest.TestCase):
             )
             self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-low")
             self.assertEqual(dock._current_effort_id, "low")
-            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Low) ▾")
+            self.assertEqual(dock.model_button.text(), "Hydrogen Low")
 
             # Selecting Extra High variant maps 'Extra High' -> 'xhigh'
             sent_payloads.clear()
@@ -784,7 +772,7 @@ class V151FeaturesTests(unittest.TestCase):
             self.assertEqual(len(sent_payloads), 1)
             self.assertEqual(sent_payloads[0]["params"]["configId"], "thought_level")
             self.assertEqual(sent_payloads[0]["params"]["value"], "xhigh")
-            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Extra High) ▾")
+            self.assertEqual(dock.model_button.text(), "Hydrogen Extra High")
 
             # Agent replies with xhigh -> stays Extra High
             rpc_id2 = sent_payloads[0]["id"]
@@ -797,14 +785,14 @@ class V151FeaturesTests(unittest.TestCase):
                 }
             )
             self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-xhigh")
-            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Extra High) ▾")
+            self.assertEqual(dock.model_button.text(), "Hydrogen Extra High")
 
             # Selecting via Effort / Reasoning submenu updates variant & button label directly
             sent_payloads.clear()
             with patch.object(AcpClient, "is_running", new_callable=PropertyMock, return_value=True):
                 dock._select_effort_id("medium")
             self.assertEqual(dock._current_model_id, "gemini-4-hydrogen-medium")
-            self.assertEqual(dock.model_button.text(), "Gemini Hydrogen (Medium) ▾")
+            self.assertEqual(dock.model_button.text(), "Hydrogen Medium")
             self.assertEqual(sent_payloads[0]["params"]["value"], "medium")
 
             # Switching to a model WITHOUT thought_level clears effort options
@@ -822,7 +810,7 @@ class V151FeaturesTests(unittest.TestCase):
             )
             self.assertEqual(client.available_efforts, [])
             self.assertEqual(dock._effort_options, [])
-            self.assertEqual(dock.model_button.text(), "Orchestrator (Neon) ▾")
+            self.assertEqual(dock.model_button.text(), "Orchestrator (Neon)")
         finally:
             dock.close()
             dock.deleteLater()

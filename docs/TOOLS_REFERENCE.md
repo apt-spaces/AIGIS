@@ -1,6 +1,6 @@
 # Daftar Kemampuan & Contoh Perintah AIGIS
 
-AIGIS memiliki puluhan *tool* yang bekerja langsung di dalam QGIS. Anda cukup menuliskan perintah dalam bahasa sehari-hari (Indonesia atau Inggris) — AIGIS akan memilih *tool* yang sesuai.
+AIGIS memiliki puluhan *tool* yang bekerja langsung di dalam QGIS. Anda cukup menuliskan perintah dalam bahasa sehari-hari (Indonesia atau Inggris), lalu AIGIS akan memilih *tool* yang sesuai.
 
 **Keterangan Tingkat Keamanan:**
 - **Otomatis:** Hanya membaca data, langsung dijalankan tanpa mengubah proyek.

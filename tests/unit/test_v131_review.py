@@ -32,20 +32,25 @@ class V131ReviewTests(unittest.TestCase):
         dark_qss = menu_stylesheet(True)
         self.assertIn("QMenu::item", light_qss)
         self.assertIn("QMenu::item", dark_qss)
-        self.assertIn("color: #0F172A", light_qss)
-        self.assertIn("color: #E2E8F0", dark_qss)
+        self.assertIn("color: #0B172A", light_qss)
+        self.assertIn("color: #F0F6FC", dark_qss)
 
-    def test_icon_only_message_actions_and_no_permanent_quote(self):
+    def test_icon_only_message_actions_and_quote_button(self):
         user_card = MessageCard("user", "Hello world")
         ai_card = MessageCard("assistant", "Hi **there**")
         try:
-            self.assertEqual(len(user_card._action_buttons), 4)
+            self.assertEqual(len(user_card._action_buttons), 5)
             for _kind, btn in user_card._action_buttons:
                 self.assertEqual(btn.text(), "")
                 self.assertFalse(btn.icon().isNull())
-            self.assertEqual(len(ai_card._action_buttons), 1)
-            self.assertEqual(ai_card._action_buttons[0][0], "copy")
-            self.assertEqual(ai_card._action_buttons[0][1].text(), "")
+            self.assertEqual(len(ai_card._action_buttons), 2)
+            self.assertEqual(
+                [k for k, _b in ai_card._action_buttons],
+                ["quote", "copy"],
+            )
+            for _kind, btn in ai_card._action_buttons:
+                self.assertEqual(btn.text(), "")
+                self.assertFalse(btn.icon().isNull())
         finally:
             user_card.deleteLater()
             ai_card.deleteLater()

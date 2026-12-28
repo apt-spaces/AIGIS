@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>mention_layer</title>
+  <g id="Layer_1">
+  <polygon points="12,4 20.5,8.5 12,13 3.5,8.5" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <polyline points="3.5,12.5 12,17 20.5,12.5" fill="none" stroke="#12192c" stroke-width="1.65" stroke-linejoin="miter"/>
+  <polyline points="3.5,16 12,20.5 20.5,16" fill="none" stroke="#12192c" stroke-width="1.65" stroke-linejoin="miter"/>
+  </g>
+</svg>

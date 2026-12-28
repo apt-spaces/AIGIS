@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>mention_raster</title>
+  <g id="Layer_1">
+  <rect x="3.5" y="3.5" width="17" height="17" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linejoin="miter"/>
+  <rect x="5" y="5" width="4.2" height="4.2" fill="#12192c"/>
+  <rect x="9.9" y="9.9" width="4.2" height="4.2" fill="#12192c"/>
+  <rect x="14.8" y="5" width="4.2" height="4.2" fill="#12192c" fill-opacity="0.45"/>
+  <rect x="5" y="14.8" width="4.2" height="4.2" fill="#12192c" fill-opacity="0.45"/>
+  <rect x="14.8" y="14.8" width="4.2" height="4.2" fill="#12192c"/>
+  </g>
+</svg>

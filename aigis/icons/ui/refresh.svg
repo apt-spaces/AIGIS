@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
   <title>refresh</title>
-  <g id="Layer_1" data-name="Layer 1">
-    <path id="refresh_arc" d="M19.5 10 C18.741 6.317 15.519 3.66 11.759 3.615 C7.999 3.571 4.715 6.152 3.87 9.816 C3.024 13.48 4.845 17.239 8.244 18.847 C11.643 20.455 15.704 19.478 18 16.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <polyline id="refresh_head" points="20,5.5 20,10.5 15,10.5" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="Layer_1">
+  <path d="M19.5 10.5C18.8 6.8 15.7 4 12 4C8.4 4 5.4 6.5 4.6 9.8" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linecap="square"/>
+  <polyline points="16.2,10.5 19.6,10.5 20.2,7" fill="none" stroke="#12192c" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M4.5 13.5C5.2 17.2 8.3 20 12 20C15.6 20 18.6 17.5 19.4 14.2" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linecap="square"/>
+  <polyline points="7.8,13.5 4.4,13.5 3.8,17" fill="none" stroke="#12192c" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
 </svg>

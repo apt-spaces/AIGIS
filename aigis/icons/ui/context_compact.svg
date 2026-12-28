@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>context_compact</title>
+  <g id="Layer_1">
+  <line x1="4" y1="12" x2="20" y2="12" stroke="#12192c" stroke-width="1.5" stroke-dasharray="2.5 2"/>
+  <polyline points="8.5,5.5 12,9 15.5,5.5" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter"/>
+  <polyline points="8.5,18.5 12,15 15.5,18.5" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
+</svg>

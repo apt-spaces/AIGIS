@@ -94,11 +94,13 @@ class ImagePreviewDialog(QDialog):
         self.open_external_btn = QPushButton(
             self.tr("Open in system viewer"), self
         )
+        self.open_external_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_external_btn.setEnabled(bool(image_path and os.path.isfile(image_path)))
         self.open_external_btn.clicked.connect(self._open_external)
         btn_row.addWidget(self.open_external_btn)
 
         self.close_btn = QPushButton(self.tr("Close"), self)
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.clicked.connect(self.accept)
         btn_row.addWidget(self.close_btn)
         root.addLayout(btn_row)

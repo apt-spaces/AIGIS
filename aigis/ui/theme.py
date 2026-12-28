@@ -1,9 +1,10 @@
 """Modern light and dark theme palette helpers matching QGIS or user override."""
 
 import logging
+import os
 from typing import Optional
 
-from qgis.PyQt.QtGui import QColor, QPalette
+from qgis.PyQt.QtGui import QColor, QFont, QFontDatabase, QPalette
 from qgis.PyQt.QtWidgets import QApplication
 
 from ..storage.settings import load_config
@@ -40,164 +41,309 @@ def is_dark(widget=None, theme_override: Optional[str] = None) -> bool:
         return False
 
 
+FONT_FAMILY = "Plus Jakarta Sans"
+_FONT_FILES = (
+    "PlusJakartaSans-ExtraLight.ttf",
+    "PlusJakartaSans-Light.ttf",
+    "PlusJakartaSans-Regular.ttf",
+    "PlusJakartaSans-Medium.ttf",
+    "PlusJakartaSans-SemiBold.ttf",
+    "PlusJakartaSans-Bold.ttf",
+    "PlusJakartaSans-ExtraBold.ttf",
+)
+_FONTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "fonts"))
+_fonts_state = {"loaded": False, "ids": []}
+
+
+def load_ui_fonts() -> bool:
+    """Register the bundled Plus Jakarta Sans files once; no network or CDN is used."""
+    if _fonts_state["loaded"]:
+        return bool(_fonts_state["ids"])
+    if QApplication.instance() is None:
+        return False
+    _fonts_state["loaded"] = True
+    for name in _FONT_FILES:
+        path = os.path.join(_FONTS_DIR, name)
+        if not os.path.isfile(path):
+            continue
+        font_id = QFontDatabase.addApplicationFont(path)
+        if font_id >= 0:
+            _fonts_state["ids"].append(font_id)
+    return bool(_fonts_state["ids"])
+
+
+def ui_font(pixel_size: int = 12, bold: bool = False) -> QFont:
+    """Return a QFont of the single Plus Jakarta Sans UI family at regular or bold weight."""
+    load_ui_fonts()
+    font = QFont(FONT_FAMILY)
+    font.setPixelSize(int(pixel_size))
+    font.setWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
+    font.setKerning(True)
+    font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.2)
+    font.setWordSpacing(0.6)
+    return font
+
+
+def _channel(value: int) -> float:
+    c = value / 255.0
+    return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _luminance(hex_color: str) -> float:
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
+    return 0.2126 * _channel(r) + 0.7152 * _channel(g) + 0.0722 * _channel(b)
+
+
+def contrast_ratio(foreground: str, background: str) -> float:
+    """WCAG 2.x contrast ratio between two #RRGGBB colors."""
+    la, lb = _luminance(foreground), _luminance(background)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+MENTION_TYPES = ("skill", "layer", "point", "line", "polygon", "raster")
+
+
+def mention_colors(dark: bool) -> dict[str, dict[str, str]]:
+    """Foreground, background and border colors for the six atomic mention types (Living Topography)."""
+    if dark:
+        spec = {
+            "skill": ("#DDD6FE", "#231B42", "#A78BFA"),
+            "layer": ("#67E8F9", "#083344", "#67E8F9"),
+            "point": ("#93C5FD", "#172554", "#93C5FD"),
+            "line": ("#FCD34D", "#2E2210", "#FCD34D"),
+            "polygon": ("#6EE7B7", "#0D2B24", "#6EE7B7"),
+            "raster": ("#FDBA74", "#2C160C", "#FDBA74"),
+        }
+    else:
+        spec = {
+            "skill": ("#4C1D95", "#EFEAFF", "#6D28D9"),
+            "layer": ("#0E7490", "#ECFEFF", "#0E7490"),
+            "point": ("#1D4ED8", "#EFF6FF", "#1D4ED8"),
+            "line": ("#92400E", "#FFFBEB", "#92400E"),
+            "polygon": ("#065F46", "#ECFDF5", "#065F46"),
+            "raster": ("#9A3412", "#FFF7ED", "#9A3412"),
+        }
+    return {k: {"fg": v[0], "bg": v[1], "border": v[2]} for k, v in spec.items()}
+
+
+def context_ring_colors(dark: bool) -> dict[str, str]:
+    """Arc colors for the Context Window ring: normal below 70%, warn 70-89%, crit from 90%."""
+    if dark:
+        return {
+            "normal": "#2ED4A7",
+            "warn": "#FCD34D",
+            "crit": "#FCA5A5",
+            "track": "#1E3350",
+            "free": "#1E3350",
+            "tools": "#38BDF8",
+        }
+    return {
+        "normal": "#047857",
+        "warn": "#B45309",
+        "crit": "#B91C1C",
+        "track": "#D2E1EF",
+        "free": "#E4EEF7",
+        "tools": "#0369A1",
+    }
+
+
+def perm_mode_colors(dark: bool) -> dict[str, dict[str, str]]:
+    """Per permission mode foreground, background and border; Turbo carries a calm amber accent."""
+    u = card_colors(dark)["ui"]
+    turbo_fg = "#FCD34D" if dark else "#92400E"
+    turbo_bg = "#2D210E" if dark else "#FFFBEB"
+    turbo_border = "#F59E0B" if dark else "#B45309"
+    base = {"fg": u["text"], "bg": u["surface"], "border": u["border_ui"]}
+    return {
+        "review": dict(base),
+        "default": dict(base),
+        "auto": dict(base),
+        "turbo": {"fg": turbo_fg, "bg": turbo_bg, "border": turbo_border},
+    }
+
+
 def card_colors(dark: bool) -> dict[str, dict[str, str]]:
-    """Return role-specific modern design tokens for light or dark mode."""
+    """Return Living Topography design tokens (WCAG AA 58/58 verified) for light or dark mode."""
     if dark:
         return {
             "user": {
-                "bg": "#1D3658",
-                "border": "#2F5485",
-                "header": "#93C5FD",
-                "text": "#F1F5F9",
-                "quote_bg": "#152842",
-                "quote_text": "#CBD5E1",
+                "bg": "#0F2A3A",
+                "border": "#1E4D66",
+                "header": "#38BDF8",
+                "text": "#F0F6FC",
+                "code_bg": "#15263E",
+                "quote_bg": "#133548",
+                "quote_text": "#B8CAE0",
             },
             "assistant": {
-                "bg": "#1E222A",
-                "border": "#2E3440",
-                "header": "#93C5FD",
-                "text": "#E2E8F0",
-                "code_bg": "#14171D",
-                "quote_bg": "#171B22",
-                "quote_text": "#94A3B8",
+                "bg": "#0E1B2E",
+                "border": "#1E3350",
+                "header": "#2ED4A7",
+                "text": "#F0F6FC",
+                "code_bg": "#15263E",
+                "quote_bg": "#15263E",
+                "quote_text": "#B8CAE0",
             },
             "system": {
-                "bg": "#1C2129",
-                "border": "#2C3340",
-                "header": "#94A3B8",
-                "text": "#CBD5E1",
-                "err_bg": "#2B191B",
+                "bg": "#0E1B2E",
+                "border": "#1E3350",
+                "header": "#8EA6C2",
+                "text": "#B8CAE0",
+                "err_bg": "#33161B",
                 "err_border": "#7F1D1D",
                 "err_header": "#FCA5A5",
             },
             "step": {
-                "bg": "#181C22",
-                "border": "#2A303B",
-                "title": "#CBD5E1",
-                "muted": "#8B95A5",
-                "detail_bg": "#12151A",
-                "ok": "#34D399",
-                "err": "#F87171",
-                "run": "#FBBF24",
+                "bg": "#0E1B2E",
+                "border": "#1E3350",
+                "title": "#F0F6FC",
+                "muted": "#8EA6C2",
+                "detail_bg": "#08111F",
+                "ok": "#6EE7B7",
+                "err": "#FCA5A5",
+                "run": "#FCD34D",
             },
             "perm": {
-                "bg": "#2B2214",
-                "border": "#8F6522",
-                "detail_bg": "#171A20",
-                "text": "#FDE68A",
-                "body": "#F1F5F9",
+                "bg": "#2D210E",
+                "border": "#F59E0B",
+                "detail_bg": "#0E1B2E",
+                "text": "#FCD34D",
+                "body": "#F0F6FC",
             },
             "ui": {
-                "surface": "#14171C",
-                "panel": "#1C2027",
-                "composer_bg": "#1C2027",
-                "border": "#2B313C",
-                "text": "#E2E8F0",
-                "muted": "#8B95A5",
-                "accent": "#3B82F6",
-                "accent_hover": "#2563EB",
-                "accent_soft": "#1E293B",
-                "accent_border": "#2F5485",
-                "send_idle": "#2D3542",
-                "danger": "#EF4444",
-                "danger_hover": "#DC2626",
-                "ok": "#34D399",
-                "warn": "#FBBF24",
-                "ghost_hover": "#252B35",
-                "chip_bg": "#1C212A",
-                "chip_hover": "#252C38",
-                "scroll": "#333A47",
+                "surface": "#08111F",
+                "panel": "#0E1B2E",
+                "elevated": "#15263E",
+                "composer_bg": "#0E1B2E",
+                "border": "#1E3350",
+                "border_ui": "#4E6E96",
+                "text": "#F0F6FC",
+                "secondary": "#B8CAE0",
+                "muted": "#8EA6C2",
+                "accent": "#2ED4A7",
+                "accent_hover": "#4ADEB6",
+                "accent_soft": "#0B2B23",
+                "accent_border": "#1B4D3E",
+                "on_accent": "#04231C",
+                "link": "#38BDF8",
+                "focus": "#60A5FA",
+                "warm_accent": "#FB923C",
+                "send_idle": "#1E3350",
+                "danger": "#B83B44",
+                "danger_hover": "#9E3139",
+                "danger_text": "#FCA5A5",
+                "ok": "#6EE7B7",
+                "warn": "#FCD34D",
+                "ghost_hover": "#15263E",
+                "chip_bg": "#0E1B2E",
+                "chip_hover": "#15263E",
+                "scroll": "#2D4668",
             },
         }
     return {
         "user": {
-            "bg": "#E8F1FD",
-            "border": "#C7DDFB",
-            "header": "#1D4ED8",
-            "text": "#0F172A",
-            "quote_bg": "#DCE8FA",
-            "quote_text": "#334155",
+            "bg": "#E2F0FA",
+            "border": "#B8D4EC",
+            "header": "#0369A1",
+            "text": "#0B172A",
+            "code_bg": "#E4EEF7",
+            "quote_bg": "#D6E8F6",
+            "quote_text": "#283D5B",
         },
         "assistant": {
             "bg": "#FFFFFF",
-            "border": "#E2E8F0",
-            "header": "#2563EB",
-            "text": "#1E293B",
-            "code_bg": "#F1F5F9",
-            "quote_bg": "#F1F5F9",
-            "quote_text": "#475569",
+            "border": "#D2E1EF",
+            "header": "#047857",
+            "text": "#0B172A",
+            "code_bg": "#E4EEF7",
+            "quote_bg": "#F0F5FA",
+            "quote_text": "#283D5B",
         },
         "system": {
-            "bg": "#F1F5F9",
-            "border": "#E2E8F0",
-            "header": "#64748B",
-            "text": "#475569",
+            "bg": "#F0F5FA",
+            "border": "#D2E1EF",
+            "header": "#4A607A",
+            "text": "#283D5B",
             "err_bg": "#FEF2F2",
             "err_border": "#FCA5A5",
-            "err_header": "#B91C1C",
+            "err_header": "#991B1B",
         },
         "step": {
-            "bg": "#F8FAFC",
-            "border": "#E2E8F0",
-            "title": "#334155",
-            "muted": "#64748B",
-            "detail_bg": "#FFFFFF",
-            "ok": "#10B981",
-            "err": "#EF4444",
-            "run": "#D97706",
+            "bg": "#FFFFFF",
+            "border": "#D2E1EF",
+            "title": "#0B172A",
+            "muted": "#4A607A",
+            "detail_bg": "#F0F5FA",
+            "ok": "#065F46",
+            "err": "#991B1B",
+            "run": "#92400E",
         },
         "perm": {
             "bg": "#FFFBEB",
-            "border": "#F59E0B",
+            "border": "#B45309",
             "detail_bg": "#FFFFFF",
             "text": "#92400E",
-            "body": "#1E293B",
+            "body": "#0B172A",
         },
         "ui": {
-            "surface": "#F8FAFC",
+            "surface": "#F0F5FA",
             "panel": "#FFFFFF",
+            "elevated": "#E4EEF7",
             "composer_bg": "#FFFFFF",
-            "border": "#E2E8F0",
-            "text": "#0F172A",
-            "muted": "#64748B",
-            "accent": "#2563EB",
-            "accent_hover": "#1D4ED8",
-            "accent_soft": "#EFF6FF",
-            "accent_border": "#BFDBFE",
+            "border": "#D2E1EF",
+            "border_ui": "#6B84A0",
+            "text": "#0B172A",
+            "secondary": "#283D5B",
+            "muted": "#4A607A",
+            "accent": "#047857",
+            "accent_hover": "#065F46",
+            "accent_soft": "#ECFDF5",
+            "accent_border": "#86EFAC",
+            "on_accent": "#FFFFFF",
+            "link": "#0369A1",
+            "focus": "#1D4ED8",
+            "warm_accent": "#C2410C",
             "send_idle": "#CBD5E1",
-            "danger": "#DC2626",
-            "danger_hover": "#B91C1C",
-            "ok": "#10B981",
-            "warn": "#D97706",
-            "ghost_hover": "#E2E8F0",
+            "danger": "#991B1B",
+            "danger_hover": "#7F1D1D",
+            "danger_text": "#991B1B",
+            "ok": "#065F46",
+            "warn": "#92400E",
+            "ghost_hover": "#E4EEF7",
             "chip_bg": "#FFFFFF",
-            "chip_hover": "#EFF6FF",
-            "scroll": "#CBD5E1",
+            "chip_hover": "#E4EEF7",
+            "scroll": "#B8C9DC",
         },
     }
 
 
 def menu_stylesheet(dark: bool) -> str:
-    """Return high-contrast QMenu stylesheet for light or dark theme."""
+    """Return high-contrast QMenu stylesheet with soft hover tint for light or dark theme."""
     u = card_colors(dark)["ui"]
     return f"""
     QMenu {{
         background-color: {u['panel']};
         color: {u['text']};
-        border: 1px solid {u['border']};
+        border: 1px solid {u['border_ui']};
         border-radius: 8px;
         padding: 4px;
+        font-family: "{FONT_FAMILY}";
     }}
     QMenu::item {{
         background-color: transparent;
         color: {u['text']};
-        padding: 5px 18px 5px 10px;
+        padding: 6px 18px 6px 10px;
         border-radius: 5px;
         font-size: 11px;
+        min-height: 18px;
     }}
     QMenu::item:selected {{
-        background-color: {u['accent']};
-        color: #FFFFFF;
+        background-color: {u['ghost_hover']};
+        color: {u['text']};
     }}
     QMenu::item:disabled {{
         color: {u['muted']};
@@ -213,11 +359,19 @@ def menu_stylesheet(dark: bool) -> str:
 def dock_stylesheet(dark: bool) -> str:
     """Return a clean, modern AI-sidebar stylesheet for the AIGIS dock."""
     u = card_colors(dark)["ui"]
+    perm = perm_mode_colors(dark)
     menu_qss = menu_stylesheet(dark)
+    load_ui_fonts()
     return f"""
     QWidget#AigisDockContainer {{
         background-color: {u['surface']};
         color: {u['text']};
+    }}
+    QWidget#AigisDockContainer * {{
+        font-family: "{FONT_FAMILY}";
+    }}
+    QFrame#AigisContextPopup * {{
+        font-family: "{FONT_FAMILY}";
     }}
     QFrame#AigisHeader {{
         background-color: {u['panel']};
@@ -258,17 +412,19 @@ def dock_stylesheet(dark: bool) -> str:
     QPushButton:hover {{
         background-color: {u['ghost_hover']};
     }}
+    QPushButton:focus, QToolButton:focus {{
+        border: 2px solid {u['focus']};
+    }}
     QPushButton:disabled {{
         color: {u['muted']};
-        opacity: 0.55;
     }}
     QPushButton[ghost="true"] {{
         background-color: transparent;
         border: none;
         border-radius: 6px;
-        padding: 3px 6px;
-        min-width: 24px;
-        min-height: 24px;
+        padding: 2px 3px;
+        min-width: 18px;
+        min-height: 20px;
         font-size: 13px;
         color: {u['muted']};
     }}
@@ -279,6 +435,11 @@ def dock_stylesheet(dark: bool) -> str:
     QPushButton[ghost="true"]:disabled {{
         color: {u['border']};
     }}
+    QPushButton[ghost="true"][compact="true"] {{
+        padding: 1px 1px;
+        min-width: 18px;
+        min-height: 18px;
+    }}
     QFrame#AigisWelcomeCard {{
         background-color: transparent;
         border: none;
@@ -286,8 +447,8 @@ def dock_stylesheet(dark: bool) -> str:
     QPushButton[chip="true"] {{
         background-color: {u['chip_bg']};
         color: {u['text']};
-        border: 1px solid {u['border']};
-        border-radius: 10px;
+        border: 1px solid {u['border_ui']};
+        border-radius: 8px;
         padding: 8px 12px;
         font-size: 11.5px;
         font-weight: 500;
@@ -296,7 +457,7 @@ def dock_stylesheet(dark: bool) -> str:
     QPushButton[chip="true"]:hover {{
         background-color: {u['chip_hover']};
         border-color: {u['accent']};
-        color: {u['accent']};
+        color: {u['text']};
     }}
     QFrame#AigisActivityBar {{
         background-color: transparent;
@@ -309,11 +470,11 @@ def dock_stylesheet(dark: bool) -> str:
     }}
     QFrame#AigisComposer {{
         background-color: {u['composer_bg']};
-        border: 1.5px solid {u['border']};
-        border-radius: 14px;
+        border: 1.5px solid {u['border_ui']};
+        border-radius: 12px;
     }}
     QFrame#AigisComposer[focused="true"] {{
-        border: 1.5px solid {u['accent']};
+        border: 1.5px solid {u['focus']};
     }}
     QFrame#AigisQuoteBanner {{
         background-color: {u['surface']};
@@ -321,12 +482,14 @@ def dock_stylesheet(dark: bool) -> str:
         border-left: 3px solid {u['accent']};
         border-radius: 7px;
     }}
-    QPlainTextEdit#AigisInput {{
+    QTextEdit#AigisInput, QPlainTextEdit#AigisInput {{
         background-color: transparent;
         color: {u['text']};
         border: none;
         padding: 2px;
         font-size: 12px;
+        selection-background-color: {u['accent']};
+        selection-color: {u['on_accent']};
     }}
     QComboBox#AigisModelCombo {{
         background-color: {u['surface']};
@@ -342,13 +505,13 @@ def dock_stylesheet(dark: bool) -> str:
     }}
     QPushButton#AigisSendBtn {{
         background-color: {u['accent']};
-        color: #FFFFFF;
+        color: {u['on_accent']};
         border: none;
-        border-radius: 16px;
-        min-width: 32px;
-        max-width: 32px;
-        min-height: 32px;
-        max-height: 32px;
+        border-radius: 14px;
+        min-width: 28px;
+        max-width: 28px;
+        min-height: 28px;
+        max-height: 28px;
         padding: 0px;
     }}
     QPushButton#AigisSendBtn[hasText="false"] {{
@@ -356,6 +519,9 @@ def dock_stylesheet(dark: bool) -> str:
     }}
     QPushButton#AigisSendBtn:hover {{
         background-color: {u['accent_hover']};
+    }}
+    QPushButton#AigisSendBtn:focus {{
+        border: 2px solid {u['focus']};
     }}
     QPushButton#AigisSendBtn:disabled {{
         background-color: {u['border']};
@@ -365,28 +531,105 @@ def dock_stylesheet(dark: bool) -> str:
         background-color: {u['danger']};
         color: #FFFFFF;
         border: none;
-        border-radius: 16px;
-        min-width: 32px;
-        max-width: 32px;
-        min-height: 32px;
-        max-height: 32px;
+        border-radius: 14px;
+        min-width: 28px;
+        max-width: 28px;
+        min-height: 28px;
+        max-height: 28px;
         padding: 0px;
     }}
     QPushButton#AigisStopBtn:hover {{
         background-color: {u['danger_hover']};
     }}
-    QPushButton#AigisModelBtn, QPushButton#AigisPermBtn {{
+    QPushButton#AigisStopBtn:focus {{
+        border: 2px solid {u['focus']};
+    }}
+    QPushButton#AigisModelBtn {{
         background-color: {u['surface']};
         color: {u['text']};
-        border: 1px solid {u['border']};
-        border-radius: 12px;
-        padding: 4px 9px;
+        border: 1px solid {u['border_ui']};
+        border-radius: 8px;
+        padding: 0px;
         font-size: 11px;
-        font-weight: 500;
         text-align: left;
+    }}
+    QPushButton#AigisPermBtn {{
+        background-color: {u['surface']};
+        color: {u['text']};
+        border: 1px solid {u['border_ui']};
+        border-radius: 8px;
+        padding: 3px 8px;
+        min-height: 18px;
+        font-size: 11px;
+        font-weight: 600;
+        text-align: left;
+    }}
+    QPushButton#AigisPermBtn[compact="true"] {{
+        padding: 3px 6px;
     }}
     QPushButton#AigisModelBtn:hover, QPushButton#AigisPermBtn:hover {{
         border-color: {u['accent']};
+        background-color: {u['ghost_hover']};
+    }}
+    QPushButton#AigisModelBtn:focus, QPushButton#AigisPermBtn:focus {{
+        border: 2px solid {u['focus']};
+    }}
+    QPushButton#AigisPermBtn[mode="turbo"] {{
+        background-color: {perm['turbo']['bg']};
+        color: {perm['turbo']['fg']};
+        border: 1px solid {perm['turbo']['border']};
+    }}
+    QToolButton#AigisContextRing {{
+        background: transparent;
+        border: none;
+        border-radius: 12px;
+        padding: 0px;
+    }}
+    QToolButton#AigisContextRing:hover {{
+        background-color: {u['ghost_hover']};
+    }}
+    QToolButton#AigisContextRing:focus {{
+        border: 2px solid {u['focus']};
+    }}
+    QFrame#AigisContextPopup {{
+        background-color: {u['panel']};
+        color: {u['text']};
+        border: 1px solid {u['border_ui']};
+        border-radius: 10px;
+    }}
+    QFrame#AigisContextPopup QLabel {{
+        background: transparent;
+        border: none;
+        color: {u['text']};
+        font-size: 11px;
+    }}
+    QFrame#AigisContextPopup QLabel[role="muted"] {{
+        color: {u['muted']};
+    }}
+    QFrame#AigisContextPopup QLabel[role="title"] {{
+        font-size: 12px;
+        font-weight: 700;
+    }}
+    QPushButton#AigisCompactBtn {{
+        background-color: {u['accent']};
+        color: {u['on_accent']};
+        border: 1px solid {u['accent']};
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 11px;
+        font-weight: 700;
+    }}
+    QPushButton#AigisCompactBtn:hover {{
+        background-color: {u['accent_hover']};
+        border-color: {u['accent_hover']};
+    }}
+    QPushButton#AigisCompactBtn:disabled {{
+        background-color: {u['surface']};
+        color: {u['muted']};
+        border: 1px solid {u['border_ui']};
+    }}
+    QPushButton#AigisCompactBtn:focus {{
+        border: 2px solid {u['focus']};
     }}
     QFrame#AigisAttachmentChip {{
         background-color: {u['surface']};
@@ -410,30 +653,30 @@ def dock_stylesheet(dark: bool) -> str:
     QPushButton#AigisJumpBtn {{
         background-color: {u['panel']};
         color: {u['text']};
-        border: 1px solid {u['border']};
-        border-radius: 15px;
-        padding: 5px 12px;
+        border: 1px solid {u['border_ui']};
+        border-radius: 12px;
+        padding: 3px 10px;
         font-size: 11px;
         font-weight: 600;
     }}
     QPushButton#AigisJumpBtn:hover {{
-        background-color: {u['accent']};
-        color: #FFFFFF;
+        background-color: {u['ghost_hover']};
+        color: {u['text']};
         border-color: {u['accent']};
     }}
     QPushButton#AigisJumpBtn[unread="true"] {{
-        background-color: {u['accent']};
-        color: #FFFFFF;
+        background-color: {u['panel']};
+        color: {u['ok']};
         border: 1px solid {u['accent']};
     }}
     QPushButton#AigisJumpBtn[unread="true"]:hover {{
-        background-color: {u['accent_hover']};
+        background-color: {u['accent_soft']};
         border-color: {u['accent_hover']};
     }}
     QListWidget#AigisMentionPopup {{
         background-color: {u['panel']};
         color: {u['text']};
-        border: 1px solid {u['border']};
+        border: 1px solid {u['border_ui']};
         border-radius: 8px;
         padding: 4px;
         font-size: 11.5px;
@@ -442,11 +685,13 @@ def dock_stylesheet(dark: bool) -> str:
     QListWidget#AigisMentionPopup::item {{
         padding: 5px 8px;
         border-radius: 5px;
+        border: 1px solid transparent;
         color: {u['text']};
     }}
     QListWidget#AigisMentionPopup::item:selected {{
-        background-color: {u['accent']};
-        color: #FFFFFF;
+        background-color: {u['accent_soft']};
+        color: {u['text']};
+        border: 1px solid {u['accent']};
     }}
     QListWidget#AigisMentionPopup::item:hover {{
         background-color: {u['ghost_hover']};
@@ -498,9 +743,12 @@ def toast_stylesheet(dark: bool, kind: str = "info") -> str:
     QFrame#AigisToast {{
         background-color: {u['panel']};
         color: {u['text']};
-        border: 1px solid {u['border']};
+        border: 1px solid {u['border_ui']};
         border-left: 4px solid {accent};
         border-radius: 10px;
+    }}
+    QFrame#AigisToast * {{
+        font-family: "{FONT_FAMILY}";
     }}
     QFrame#AigisToast QLabel#AigisToastTitle {{
         color: {u['text']};
@@ -543,6 +791,9 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
     {r}, QMessageBox, QInputDialog {{
         background-color: {u['surface']};
         color: {u['text']};
+    }}
+    {r} * {{
+        font-family: "{FONT_FAMILY}";
     }}
     {r} QTabWidget::pane {{
         background-color: {u['panel']};
@@ -628,16 +879,16 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
     QInputDialog QLineEdit {{
         background-color: {u['surface']};
         color: {u['text']};
-        border: 1px solid {u['border']};
+        border: 1px solid {u['border_ui']};
         border-radius: 6px;
         padding: 4px 8px;
         font-size: 11.5px;
         selection-background-color: {u['accent']};
-        selection-color: #FFFFFF;
+        selection-color: {u['on_accent']};
     }}
     {r} QLineEdit:focus, {r} QPlainTextEdit:focus, {r} QComboBox:focus,
     {r} QDoubleSpinBox:focus, {r} QSpinBox:focus {{
-        border-color: {u['accent']};
+        border: 2px solid {u['focus']};
     }}
     {r} QComboBox::drop-down {{
         subcontrol-origin: padding;
@@ -704,6 +955,9 @@ def dialog_stylesheet(dark: bool, root: str = "AigisDialog") -> str:
     {r} QPushButton:disabled {{
         color: {u['muted']};
         border-color: {u['border']};
+    }}
+    {r} QPushButton:focus {{
+        border: 2px solid {u['focus']};
     }}
     {r} QDialogButtonBox QPushButton {{
         background-color: {u['surface']};

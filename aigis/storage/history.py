@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from datetime import datetime, timezone
+import json
 import os
 import sqlite3
 import uuid
@@ -45,11 +46,12 @@ class HistoryStore:
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL,
+                    mentions_json TEXT NOT NULL DEFAULT '[]',
                     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
                 )
                 """
             )
-            # Safe schema migration for pre-v1.5.1 databases
+            # Safe schema migration for pre-v1.5.1 / pre-v1.6.0 databases
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
@@ -61,6 +63,14 @@ class HistoryStore:
             if "context_is_estimated" not in cols:
                 conn.execute(
                     "ALTER TABLE sessions ADD COLUMN context_is_estimated INTEGER NOT NULL DEFAULT 1"
+                )
+            msg_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(messages)").fetchall()
+            }
+            if "mentions_json" not in msg_cols:
+                conn.execute(
+                    "ALTER TABLE messages ADD COLUMN mentions_json TEXT NOT NULL DEFAULT '[]'"
                 )
             conn.commit()
 
@@ -76,13 +86,39 @@ class HistoryStore:
             conn.commit()
         return sid
 
-    def add_message(self, session_id: str, role: str, content: str) -> None:
-        """Append a message to an existing session."""
+    @staticmethod
+    def _sanitize_mentions(mentions: Optional[list[dict]]) -> list[dict]:
+        clean: list[dict] = []
+        for m in mentions or ():
+            if not isinstance(m, dict):
+                continue
+            name = str(m.get("name") or "").strip()
+            if not name:
+                continue
+            clean.append(
+                {
+                    "id": str(m.get("id") or ""),
+                    "name": name,
+                    "entity_type": str(m.get("entity_type") or "layer").strip().lower(),
+                    "trigger": str(m.get("trigger") or "@").strip() or "@",
+                }
+            )
+        return clean
+
+    def add_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        mentions: Optional[list[dict]] = None,
+    ) -> None:
+        """Append a message (and optional structured mention metadata) to an existing session."""
         now = datetime.now(timezone.utc).isoformat()
+        mentions_raw = json.dumps(self._sanitize_mentions(mentions), ensure_ascii=False)
         with closing(self._connect()) as conn:
             conn.execute(
-                "INSERT INTO messages (session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-                (session_id, role, content, now),
+                "INSERT INTO messages (session_id, role, content, created_at, mentions_json) VALUES (?, ?, ?, ?, ?)",
+                (session_id, role, content, now, mentions_raw),
             )
             conn.commit()
 
@@ -147,10 +183,21 @@ class HistoryStore:
         """Return all messages in *session_id* ordered chronologically."""
         with closing(self._connect()) as conn:
             rows = conn.execute(
-                "SELECT id, session_id, role, content, created_at FROM messages WHERE session_id = ? ORDER BY id ASC",
+                "SELECT id, session_id, role, content, created_at, mentions_json "
+                "FROM messages WHERE session_id = ? ORDER BY id ASC",
                 (session_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        out: list[dict] = []
+        for r in rows:
+            item = dict(r)
+            raw_m = item.pop("mentions_json", "[]") or "[]"
+            try:
+                parsed = json.loads(raw_m)
+                item["mentions"] = parsed if isinstance(parsed, list) else []
+            except Exception:
+                item["mentions"] = []
+            out.append(item)
+        return out
 
     def delete_session(self, session_id: str) -> None:
         """Delete a session and its messages."""

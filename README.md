@@ -20,14 +20,14 @@ Read the quick-start guide in your language:
 
 ## What You Can Do
 
-- **Work directly with project layers:** Inspect CRS, schemas, and attributes; type `@` in the chat box to reference loaded layers (with active-layer and selection counts), create scratch layers, reproject, or calculate fields.
+- **Work directly with project layers:** Inspect CRS, schemas, and attributes; type `@` or `/` in the chat box to insert colored atomic mention callouts for layers (`point`, `line`, `polygon`, `raster`, `layer`) and GIS skills that delete cleanly in a single Backspace, create scratch layers, reproject, or calculate fields.
 - **Run QGIS Processing workflows:** Search `native:*`, GDAL, and other Processing algorithms by plain description, chain steps together, and export reusable `.model3` models.
 - **Pull basemaps and open data:** Load XYZ basemaps (Esri, OSM, OpenTopoMap, Carto), download OpenStreetMap features through Overpass, search STAC imagery, or query WMS/WFS/CKAN portals.
 - **Query databases and join tables:** Run SQL `SELECT` queries and safe table edits on GeoPackage or PostGIS, join CSV tables, and build QGIS Virtual Layers.
 - **Style maps and work inside Print Layouts:** Apply categorized, graduated, or raster styles, configure labels, build A4/A3/A2 layouts, export PDF or PNG, and open the AIGIS panel directly inside Print Layout Designer windows with live layout and Atlas context.
-- **Keep control over changes:** Review permission cards before destructive edits or PyQGIS scripts, roll back reversible tasks with the header Undo button, and click any image attachment or preview thumbnail to inspect it at full size.
+- **Keep control over changes:** Review clear permission cards (`Read & Inspect`, `Reversible Project Edit`, `Code Execution`, and `Permanent Disk Change`, where permanent disk or data deletions always require manual approval even in `Turbo` mode), roll back reversible tasks with the header Undo button, and click any image attachment or preview thumbnail to inspect it at full size.
 - **Remember your GIS habits:** Create personal user profiles with `memory.md` files (stored in your QGIS settings folder, separate from chat history) so AIGIS remembers your default CRS, naming rules, and styling preferences across sessions.
-- **Track context usage and switch backends cleanly:** Watch the live context-window meter at the bottom of the panel (with amber/red warnings and a **Compact** button), and carry active session context forward when switching between AI services.
+- **Track context usage and switch backends cleanly:** Click the circular **Context Window** progress ring in the composer action bar to view segmented token usage (`Instructions and tools`, `Conversation`, and `Free`) and trigger **Compact**, or carry active session context forward when switching between AI services.
 - **Connect your own AI backend:**
   - **Local Agent CLI (no API key):** Works with Antigravity (`agy acp`), Claude Code, Codex, or GitHub Copilot (`copilot --acp`).
   - **Direct API Key / Local AI:** Connects to Gemini, OpenAI, Anthropic, or offline models through **Ollama** and **LM Studio** (`http://localhost:11434/v1`).
@@ -45,9 +45,9 @@ Read the quick-start guide in your language:
 ## Installation
 
 ### Option 1: Install from ZIP (Recommended)
-1. Download or build `dist/aigis-1.5.1.zip`.
-2. Open QGIS and go to **Plugins → Manage and Install Plugins → Install from ZIP**.
-3. Pick `aigis-1.5.1.zip`, click **Install Plugin**, and enable **AIGIS** under **Installed**.
+1. Download or build `dist/aigis-1.6.0.zip`.
+2. Open QGIS and go to **Plugins > Manage and Install Plugins > Install from ZIP**.
+3. Pick `aigis-1.6.0.zip`, click **Install Plugin**, and enable **AIGIS** under **Installed**.
 
 ### Option 2: Link Directly for Development (Windows)
 ```powershell
@@ -55,14 +55,14 @@ git clone https://github.com/apt-spaces/AIGIS.git
 cd AIGIS
 powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1
 ```
-Restart QGIS, then enable **AIGIS** in **Plugins → Manage and Install Plugins**.
+Restart QGIS, then enable **AIGIS** in **Plugins > Manage and Install Plugins**.
 
 ---
 
 ## Quick Usage
 
 1. Click the **AIGIS** icon on the QGIS toolbar (or in a Print Layout Designer toolbar) to open the panel.
-2. Pick a model and permission mode (`Review`, `Default`, `Auto`, `Turbo`) in the bottom bar, or open **Settings** to pick a backend, choose from 13 UI languages, switch Light/Dark themes, or set up a `Users` profile.
+2. Pick a model/effort and permission mode (`Request Review`, `Default`, `Auto`, `Turbo`) in the single-row composer bar, or open **Settings** (with a collapsible `Ctrl+B` left sidebar and **About** page) to pick a backend, choose from 13 UI languages, switch Light/Dark themes, or set up a `Users` profile.
 3. Type a request, type `@` to pick a layer, paste a screenshot with `Ctrl+V`, drag and drop a layer file, or click one of the starter prompts:
    - *"What layers are loaded in this project?"*
    - *"Add esri_world_imagery basemap"*
@@ -73,8 +73,8 @@ Restart QGIS, then enable **AIGIS** in **Plugins → Manage and Install Plugins*
 
 ## Documentation
 
-- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — Full user manual
-- [docs/UI_UX_DESIGN.md](docs/UI_UX_DESIGN.md) — UI/UX design and screenshot gallery
-- [docs/TOOLS_REFERENCE.md](docs/TOOLS_REFERENCE.md) — Available tools and prompt examples
-- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — Common fixes, offline Ollama setup, and testing
-- [docs/CHANGELOG.md](docs/CHANGELOG.md) — Release notes
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md): Full user manual
+- [docs/UI_UX_DESIGN.md](docs/UI_UX_DESIGN.md): UI/UX design and screenshot gallery
+- [docs/TOOLS_REFERENCE.md](docs/TOOLS_REFERENCE.md): Available tools and prompt examples
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): Common fixes, offline Ollama setup, and testing
+- [docs/CHANGELOG.md](docs/CHANGELOG.md): Release notes

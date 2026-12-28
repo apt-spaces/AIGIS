@@ -16,7 +16,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from .icons import svg_icon, svg_pixmap
-from .theme import card_colors, is_dark
+from .theme import FONT_FAMILY, card_colors, is_dark
 
 
 def _truncate_title(text: str, max_len: int = 90) -> str:
@@ -116,17 +116,17 @@ class StepCard(QFrame):
         self.status_label.setPixmap(svg_pixmap(icon_name, badge_color, size=13))
         self.status_label.setStyleSheet("background: transparent; border: none;")
         self.title_label.setStyleSheet(
-            f"font-family: Consolas, monospace; font-weight: 500; font-size: 10.5px; "
+            f"font-family: \"{FONT_FAMILY}\"; font-weight: 500; font-size: 10.5px; "
             f"color: {c['muted']}; background: transparent; border: none;"
         )
         self.duration_label.setStyleSheet(
-            f"color: {c['muted']}; font-size: 10px; background: transparent; border: none;"
+            f"font-family: \"{FONT_FAMILY}\"; color: {c['muted']}; font-size: 10px; background: transparent; border: none;"
         )
         chev = "chevron_down" if self._expanded else "chevron_right"
         self.toggle_button.setIcon(svg_icon(chev, c["muted"], size=12))
         self.toggle_button.setText("")
         self.detail_view.setStyleSheet(
-            "font-family: Consolas, monospace; font-size: 10.5px; "
+            f"font-family: \"{FONT_FAMILY}\"; font-size: 10.5px; "
             f"background-color: {c['detail_bg']}; color: {c['title']}; "
             f"border: 1px solid {c['border']}; border-radius: 6px;"
         )

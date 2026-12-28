@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
   <title>history</title>
-  <g id="Layer_1" data-name="Layer 1">
-    <circle id="history_ring" cx="12" cy="12" r="8.5" fill="none" stroke="#12192c" stroke-width="2" stroke-miterlimit="10"/>
-    <polyline id="history_hands" points="12,7.5 12,12 15.5,14" fill="none" stroke="#12192c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g id="Layer_1">
+  <polygon points="12,3.2 18.8,6.2 21,12 18.8,17.8 12,20.8 5.2,17.8 3,12 5.2,6.2" fill="none" stroke="#12192c" stroke-width="1.65" stroke-linejoin="miter"/>
+  <polyline points="12,7.5 12,12 15.6,14.2" fill="none" stroke="#12192c" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter"/>
+  <polyline points="3,6 3.5,9.5 7,9" fill="none" stroke="#12192c" stroke-width="1.6" stroke-linecap="square"/>
+  </g>
 </svg>

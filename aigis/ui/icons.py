@@ -88,3 +88,20 @@ def brand_pixmap(size: int = 24) -> QPixmap:
         pix.setDevicePixelRatio(2.0)
         return pix
     return QPixmap()
+
+
+def brand_emblem_pixmap(size: int = 56) -> QPixmap:
+    """Return a transparent-background 2x HiDPI emblem QPixmap rendered directly from aigis.svg."""
+    target = max(16, int(size)) * 2
+    svg_path = os.path.join(_ICONS_DIR, "aigis.svg")
+    if os.path.isfile(svg_path):
+        renderer = QSvgRenderer(svg_path)
+        if renderer.isValid():
+            pix = QPixmap(target, target)
+            pix.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pix)
+            renderer.render(painter)
+            painter.end()
+            pix.setDevicePixelRatio(2.0)
+            return pix
+    return brand_pixmap(size=size)
